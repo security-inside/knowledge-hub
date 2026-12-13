@@ -174,7 +174,7 @@ class TelegramNotifier:
     ) -> None:
         lang = notify.get("lang", "en")
         if status == "ready" and outcome is not None:
-            html = format_indexed(document_id, outcome.title, outcome.url, outcome.summary, outcome.tags or [], lang)
+            html = format_indexed(document_id, outcome.title, lang)
         elif status == "duplicate" and outcome is not None:
             html = t("duplicate", lang, orig=outcome.duplicate_of, title=(outcome.title or "")[:150])
         elif status == "queued":

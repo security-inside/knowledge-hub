@@ -54,7 +54,7 @@ MESSAGES: dict[str, dict[str, str]] = {
     "exists": {"en": "📚 Already saved as #{id}: {title}", "es": "📚 Ya estaba guardado como #{id}: {title}"},
     "in_progress": {"en": "⏳ #{id} is already being processed.", "es": "⏳ #{id} ya se está procesando."},
     "requeued": {"en": "🔁 #{id} had failed — queued again.", "es": "🔁 #{id} había fallado — vuelve a la cola."},
-    "indexed": {"en": "✅ Indexed #{id}", "es": "✅ Indexado #{id}"},
+    "indexed": {"en": "✅ Saved #{id}", "es": "✅ Guardado #{id}"},
     "duplicate": {
         "en": "📚 Same document as #{orig} ({title}) — not saved twice.",
         "es": "📚 Es el mismo documento que #{orig} ({title}) — no se guarda dos veces.",

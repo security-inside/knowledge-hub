@@ -106,19 +106,10 @@ def format_document_line(
     return line
 
 
-def format_indexed(
-    doc_id: int, title: str | None, url: str | None, summary: str | None, tags: list[str], lang: str
-) -> str:
-    parts = [t("indexed", lang, id=doc_id)]
-    if title:
-        parts.append(f"<b>{esc(title[:200])}</b>")
-    if summary:
-        parts.append(esc(summary[:700]))
-    if tags:
-        parts.append(esc(" ".join(f"#{tag}" for tag in tags[:8])))
-    if url:
-        parts.append(esc(url))
-    return "\n".join(parts)
+def format_indexed(doc_id: int, title: str | None, lang: str) -> str:
+    """Short confirmation: saved or not, plus the title to tell documents apart. No summary."""
+    head = t("indexed", lang, id=doc_id)
+    return f"{head}: {esc(title[:150])}" if title else head
 
 
 def _size(n: int) -> str:
