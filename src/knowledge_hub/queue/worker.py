@@ -101,6 +101,7 @@ class Worker:
         with log_context(job_id=job.id, document_id=job.document_id, attempt=job.attempts):
             if job.recovered:
                 log.warning("recovered job with an expired lease")
+            log.info("job started")
             await self._safe_notify(self.notifier.job_started(job.notify, job.document_id, job.attempts))
             task = asyncio.create_task(self.pipeline.process(job))
             heartbeat = asyncio.create_task(self._heartbeat(job, task))

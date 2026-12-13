@@ -134,6 +134,17 @@ class IngestionPipeline:
         with log_context(document_id=job.document_id, job_id=job.id):
             extracted, fetched = await self.fetch_and_extract(url)
             text = extracted.text
+            log.info(
+                "page extracted",
+                extra={
+                    "http_status": fetched.status_code,
+                    "content_type": fetched.content_type,
+                    "bytes": len(fetched.body),
+                    "extractor": extracted.extractor,
+                    "chars": len(text),
+                    "elapsed_ms": int((time.monotonic() - started) * 1000),
+                },
+            )
             digest = content_hash(text)
 
             # De-duplicate by the page's own canonical URL and by identical content.
@@ -173,6 +184,7 @@ class IngestionPipeline:
                     },
                 )
 
+            log.info("summarizing and classifying with the LLM")
             try:
                 enrichment = await self.enricher.enrich(
                     title=extracted.title, url=fetched.url, text=text, document_id=job.document_id
@@ -268,7 +280,17 @@ async def build_chunk_rows(
     )
     chunk_texts = [overview] + [c.content for c in chunks]
     embed_inputs = [overview] + [f"{title}\n\n{c.content}" for c in chunks]
+    tokens = sum(estimate_tokens(t) for t in embed_inputs)
+    log.info(
+        "computing embeddings locally",
+        extra={"chunks": len(embed_inputs), "est_tokens": tokens, "provider": embedder.provider},
+    )
+    embed_started = time.monotonic()
     vectors = await embedder.embed_documents(embed_inputs)
+    log.info(
+        "embeddings computed",
+        extra={"chunks": len(embed_inputs), "duration_ms": int((time.monotonic() - embed_started) * 1000)},
+    )
     return [
         {
             "chunk_index": i,
