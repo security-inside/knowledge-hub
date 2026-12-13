@@ -14,6 +14,7 @@ Ask it a question and it answers from *what you saved*, with sources.
 ![LLM](https://img.shields.io/badge/LLM-Claude%20%7C%20DeepSeek%20via%20LiteLLM-D97757)
 ![Embeddings](https://img.shields.io/badge/Embeddings-BGE--M3%20(local)-FFB000)
 ![Tests](https://img.shields.io/badge/tests-283%20passing-2EA44F)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 </div>
 
@@ -316,3 +317,7 @@ The core is built so that these slot in without a redesign:
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Running, backups, restore, provider and model changes, tuning |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Architecture decision records and the alternatives considered |
 | [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) | What was verified and how; acceptance criteria |
+
+## 📄 License
+
+[MIT](LICENSE): free to use, modify and redistribute, including commercially, as long as the copyright notice is kept. The software comes without warranty.
