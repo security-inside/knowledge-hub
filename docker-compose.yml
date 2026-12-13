@@ -1,0 +1,111 @@
+# Personal Knowledge Hub: two services, the application and PostgreSQL + pgvector.
+#
+#   cp .env.example .env    # fill in the values
+#   docker compose up -d --build
+#
+# No ports are published: the bot uses outbound long polling and PostgreSQL is only reachable on
+# an internal network. Every value comes from .env; the application only receives the variables
+# listed under its `environment:` (never the PostgreSQL superuser password).
+
+name: knowledge-hub
+
+services:
+  postgres:
+    image: pgvector/pgvector:1.0.0-pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD in .env}
+      POSTGRES_DB: postgres
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      APP_DB_NAME: knowledge_hub
+      APP_DB_USER: knowledge_hub
+      APP_DB_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d knowledge_hub"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks: [backend]
+    shm_size: 256m
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    stop_grace_period: 60s
+    logging: &logging
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+  knowledge-hub:
+    build:
+      context: .
+    image: knowledge-hub:local
+    restart: unless-stopped
+    environment:
+      # Telegram
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set TELEGRAM_BOT_TOKEN in .env}
+      TELEGRAM_ALLOWED_USER_IDS: ${TELEGRAM_ALLOWED_USER_IDS:?set TELEGRAM_ALLOWED_USER_IDS in .env}
+      # AI provider (LiteLLM reads the key of the provider in use)
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      LLM_CHAT_MODEL: ${LLM_CHAT_MODEL:-anthropic/claude-sonnet-5-5}
+      LLM_SUMMARIZER_MODEL: ${LLM_SUMMARIZER_MODEL:-anthropic/claude-sonnet-5-5}
+      LLM_CLASSIFIER_MODEL: ${LLM_CLASSIFIER_MODEL:-anthropic/claude-haiku-5-5}
+      # Database (application role; the superuser password is NOT passed here)
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: knowledge_hub
+      POSTGRES_USER: knowledge_hub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # Daily backup to S3 (empty S3_BUCKET = no backups)
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_PREFIX: ${S3_PREFIX:-knowledge-hub}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-}
+      AWS_REGION: ${AWS_REGION:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      BACKUP_TIME: ${BACKUP_TIME:-03:30}
+      BACKUP_MIN_RATIO: ${BACKUP_MIN_RATIO:-0.8}
+      # Optional tuning (defaults match the application; see docs/OPERATIONS.md)
+      LLM_CHAT_FALLBACK: ${LLM_CHAT_FALLBACK:-}
+      LLM_SUMMARIZER_FALLBACK: ${LLM_SUMMARIZER_FALLBACK:-}
+      LLM_CLASSIFIER_FALLBACK: ${LLM_CLASSIFIER_FALLBACK:-}
+      EMBEDDINGS_PROVIDER: ${EMBEDDINGS_PROVIDER:-bge-m3}
+      EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-BAAI/bge-m3}
+      EMBEDDINGS_REVISION: ${EMBEDDINGS_REVISION:-}
+      RAG_MIN_SIMILARITY: ${RAG_MIN_SIMILARITY:-0.48}
+      RERANKER: ${RERANKER:-none}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      BROWSER_ENABLED: ${BROWSER_ENABLED:-true}
+      # Fixed for the container
+      EMBEDDINGS_CACHE_DIR: /models
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - model-cache:/models
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    networks: [backend, egress]
+    init: true                     # reaps Chromium child processes
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${KNOWLEDGE_HUB_MEMORY:-4g}
+    cpus: ${KNOWLEDGE_HUB_CPUS:-2}
+    pids_limit: 512
+    stop_grace_period: 40s         # > SHUTDOWN_GRACE_SECONDS so in-flight jobs are released cleanly
+    logging: *logging
+
+networks:
+  backend:
+    internal: true                 # no Internet, not reachable from the LAN
+  egress: {}                       # outbound only (Telegram, AI provider, fetched URLs, S3)
+
+volumes:
+  pgdata:
+  model-cache:
