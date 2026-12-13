@@ -13,7 +13,7 @@ Ask it a question and it answers from *what you saved*, with sources.
 ![Telegram](https://img.shields.io/badge/Telegram-bot-26A5E4?logo=telegram&logoColor=white)
 ![LLM](https://img.shields.io/badge/LLM-Claude%20%7C%20DeepSeek%20via%20LiteLLM-D97757)
 ![Embeddings](https://img.shields.io/badge/Embeddings-BGE--M3%20(local)-FFB000)
-![Tests](https://img.shields.io/badge/tests-283%20passing-2EA44F)
+![Tests](https://img.shields.io/badge/tests-298%20passing-2EA44F)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 </div>
@@ -58,7 +58,7 @@ The bot answers in **Spanish or English**, following you, and finds documents **
 | 📚 **Grounded answers** | Numbered `[n]` citations with the original URLs, which come from the database and never from the model. If retrieval finds nothing, no LLM call is made. |
 | ♻️ **No duplicates** | Tracking parameters are stripped; the page's own canonical URL and a content hash catch the rest. |
 | 🧱 **Persistent queue** | PostgreSQL-backed jobs with leases, retries and crash recovery. Restarts never lose work. |
-| 🔁 **Provider-independent** | The LiteLLM SDK sits behind logical model aliases. Claude by default; DeepSeek or others by changing one line. |
+| 🔁 **Provider-independent** | The LiteLLM SDK sits behind logical model aliases. Claude by default (API key or your Pro/Max subscription); DeepSeek or others by changing one line. |
 | 💾 **Daily backup to S3** | A PostgreSQL dump + a portable JSON export, uploaded every night, with an alert in Telegram if it fails. |
 | 🛡️ **Secure by default** | Telegram allowlist, SSRF protection with DNS pinning (the headless browser included), secret redaction in logs, a read-only non-root container and no published ports. |
 
@@ -123,7 +123,7 @@ More detail: [ARCHITECTURE.md](ARCHITECTURE.md) · design decisions: [docs/DECIS
 
 - A Docker host (Linux x86_64/arm64, or Docker Desktop) with **2 vCPU / 4 GB RAM** for the app and **~10 GB** of disk.
 - A **Telegram bot token** and your **Telegram user id**.
-- An **Anthropic API key** (or another LiteLLM-supported provider).
+- An **Anthropic API key**, **your Claude Pro/Max subscription** (see [below](#using-your-claude-subscription-instead-of-an-api-key)), or another LiteLLM-supported provider.
 - *Optional:* an **S3 bucket** for the daily backup.
 
 ### 1 · Create the bot
@@ -163,7 +163,8 @@ docker compose logs -f knowledge-hub       # first start downloads BGE-M3 (≈ 2
 |---|:---:|---|
 | `TELEGRAM_BOT_TOKEN` | ✅ | Token from @BotFather (one bot per deployment: only one process can poll a bot) |
 | `TELEGRAM_ALLOWED_USER_IDS` | ✅ | Your numeric id; separate several with commas |
-| `ANTHROPIC_API_KEY` | ✅ | Your Anthropic key |
+| `ANTHROPIC_API_KEY` | ✅* | Your Anthropic key. *Or leave it empty and use your Claude subscription (below)* |
+| `CLAUDE_CODE_OAUTH_TOKEN`, `INSTALL_CLAUDE_CODE` | | Claude subscription instead of an API key: token from `claude setup-token`, and `true` |
 | `POSTGRES_ADMIN_PASSWORD` | ✅ | Any strong password (`openssl rand -hex 24`), PostgreSQL superuser |
 | `POSTGRES_PASSWORD` | ✅ | Another one, for the application's database role |
 | `S3_BUCKET`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | | Daily backup. Leave `S3_BUCKET` empty to disable it |
@@ -201,6 +202,32 @@ LLM_CLASSIFIER_MODEL=deepseek/deepseek-chat
 ```
 
 Then `docker compose up -d`. Each alias can point to a different provider; no code changes are needed.
+
+### Using your Claude subscription instead of an API key
+
+If you pay for Claude Pro or Max you can run the bot on that plan instead of buying API credits. The app ships a small LiteLLM provider, `claude-code/<model>`, that sends each request through [Claude Code](https://docs.claude.com/en/docs/claude-code) (via the Claude Agent SDK) authenticated with your subscription token. It is the only way Anthropic allows a subscription to be used from your own software.
+
+1. On any machine with Claude Code installed and logged in with your account, run `claude setup-token` and copy the token (valid for one year).
+2. In `.env`:
+
+   ```dotenv
+   ANTHROPIC_API_KEY=
+   CLAUDE_CODE_OAUTH_TOKEN=<the token>
+   INSTALL_CLAUDE_CODE=true
+   LLM_CHAT_MODEL=claude-code/sonnet
+   LLM_SUMMARIZER_MODEL=claude-code/sonnet
+   LLM_CLASSIFIER_MODEL=claude-code/haiku
+   ```
+
+3. `docker compose up -d --build`. The image grows by ~300 MB because it now contains Claude Code.
+
+Good to know:
+
+- **Personal use only.** The token is yours; don't use it to serve other people. Anthropic's consumer terms apply.
+- **It shares your plan's limits** with claude.ai and Claude Code. Saving many links in a row can use up a 5-hour window; when that happens the bot reports `rate_limit` and retries later. Ingestion is the heavy part, so you can keep the classifier on `claude-code/haiku`, or point the summarizer at DeepSeek.
+- **Model names:** `sonnet`, `opus`, `haiku` (the latest of each), or a full id such as `claude-code/claude-sonnet-5-5`.
+- **Each call starts a short Claude Code session with no tools** (no shell, files, web, MCP or settings, one turn, empty directory). Saved pages are untrusted text, so the model can only answer with text. See [ADR-017](docs/DECISIONS.md).
+- An `ANTHROPIC_API_KEY` in `.env` is blanked for those sessions, so they never bill the API by accident; you can still use `anthropic/...` models for other aliases.
 
 ## 💾 Backups and restore
 

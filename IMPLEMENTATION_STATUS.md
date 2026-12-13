@@ -23,15 +23,15 @@ Last updated: 2026-12-13
 
 | Suite | Result |
 |---|---|
-| `tests/unit` | **217 passed** |
+| `tests/unit` | **232 passed** |
 | `tests/integration` (real PostgreSQL 17 + pgvector in Docker; Alembic upgrade, downgrade and upgrade; export/import; S3 backup) | **66 passed** |
 | `tests/live`, default run | 4 skipped (opt-in) |
 | `tests/live` with `KH_LIVE_TESTS=1`: real fetch and real-DNS SSRF blocking | **1 passed** |
 | `tests/live` with `KH_LIVE_TESTS=1 --extra local-embeddings`: BGE-M3 cross-lingual | **1 passed** (67 s) |
 | `tests/live`: Claude / DeepSeek | **not run**: no `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY` available |
 | `ruff check`, `ruff format --check` | clean |
-| `mypy src` (`check_untyped_defs`, `warn_unused_ignores`) | no issues in 38 files |
-| `pip-audit` (base and `local-embeddings` extra) | no known vulnerabilities |
+| `mypy src` (`check_untyped_defs`, `warn_unused_ignores`) | no issues in 39 files |
+| `pip-audit` (base, `local-embeddings` and `claude-code` extras) | no known vulnerabilities |
 | `alembic check` | no drift between models and migrations |
 | `docker compose config` | valid; refuses to start without the required passwords or secret |
 
@@ -67,6 +67,17 @@ Last updated: 2026-12-13
 | Real `pg_dump` 17.12 inside the app image, as the app role; that dump test-restores completely | ✅ Docker (316 chunks with embeddings) |
 | Portable export → wipe → import | ✅ tests |
 | **Against real AWS S3** | ⏳ pending: needs the bucket and key in `.env`; then `/backup` |
+
+## Claude subscription (ADR-017): `claude-code/` LiteLLM provider
+
+| Check | Result |
+|---|---|
+| Completion, usage and model through `litellm.acompletion` and `LlmClient` | ✅ unit tests (SDK mocked) |
+| CLI started with `--tools=`, `dontAsk`, `--strict-mcp-config`, `--setting-sources=`, `--max-turns=1`; API keys blanked | ✅ unit tests |
+| Error mapping (429, 401, 5xx, tool attempt, crash, missing CLI); no stderr or provider text in messages | ✅ unit tests |
+| Image built with `INSTALL_CLAUDE_CODE=true`: Claude Code 2.1.346 runs read-only, without capabilities, as uid 10001 | ✅ Docker |
+| Real call with a deliberately invalid token reaches Anthropic and is reported as `auth` | ✅ Docker |
+| **With a real subscription token** | ⏳ pending: `claude setup-token` → `.env`, then send a link and a question |
 
 ## Acceptance criteria
 

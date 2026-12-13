@@ -29,6 +29,10 @@ litellm.drop_params = False
 if hasattr(litellm, "telemetry"):
     litellm.telemetry = False
 
+from knowledge_hub.ai import claude_code  # noqa: E402 - needs litellm configured first
+
+claude_code.register()
+
 log = logging.getLogger(__name__)
 
 ALIASES = ("knowledge-chat", "knowledge-summarizer", "knowledge-classifier")
@@ -112,6 +116,9 @@ class LlmClient:
         for alias, (primary, fallback) in self.models().items():
             for model in filter(None, (primary, fallback)):
                 if model.startswith("fake/"):
+                    continue
+                if model.startswith(f"{claude_code.PROVIDER}/"):
+                    problems.extend(f"{alias}: {model} needs {p}" for p in claude_code.environment_problems())
                     continue
                 try:
                     report = litellm.validate_environment(model=model)

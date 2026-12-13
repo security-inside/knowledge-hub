@@ -201,3 +201,26 @@ The owner's requirements:
 - **WAL archiving or PITR:** unnecessary.
 
 **Consequences.** Recovery means `backup-fetch dump` + `scripts/restore.sh`, or `import` from the export. There is no history: a deliberate change that is backed up (for example a `/delete`) cannot be undone from S3.
+
+## ADR-017: A `claude-code/` LiteLLM provider to use a Claude subscription
+
+**Context.** The owner pays for a Claude subscription and does not want to be billed separately for API usage. Anthropic does not accept subscription credentials on the Messages API: a subscription token (`claude setup-token`) is only valid through Claude Code itself, CLI or Agent SDK. The rest of the app talks to LiteLLM only (ADR-011).
+
+**Decision.**
+- `knowledge_hub/ai/claude_code.py` registers a LiteLLM `CustomLLM` under the prefix `claude-code/`. Each completion runs one Claude Code session through `claude_agent_sdk.query()` and is returned as an ordinary `ModelResponse` with token usage.
+- Its errors map to LiteLLM exceptions (429 → rate limit, 401/403 → auth, others → unavailable), so retries, fallbacks and `normalize_error` work unchanged.
+- **The session is locked down**, because prompts carry untrusted page text:
+  - `tools=[]` (`--tools=`), `permission_mode="dontAsk"`, no MCP servers (`--strict-mcp-config`), no skills, `setting_sources=[]` (no CLAUDE.md, hooks or settings), `max_turns=1`, and a fresh empty working directory.
+  - `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are blanked for the subprocess, so the token can never be shadowed by an API key.
+  - Two sessions run at a time at most.
+- Claude Code (~300 MB) is an optional extra, `claude-code`, installed only with `INSTALL_CLAUDE_CODE=true`.
+
+**Alternatives dropped.**
+- **The OAuth token against the Messages API, directly or through LiteLLM's `anthropic/` provider:** not allowed by Anthropic.
+- **A LiteLLM proxy container:** one more service, for nothing the in-process provider doesn't do.
+
+**Consequences.**
+- For the owner's personal use only. It counts against the plan's usage limits, shared with claude.ai and Claude Code. Heavy ingestion can hit the 5-hour limit; the job then fails as `rate_limit` and is retried.
+- Each call costs a process start (about a second) on top of the model's latency. That is fine for a personal bot.
+- The token lives in `.env` like the other secrets and is passed one by one through `environment:` (ADR-015).
+

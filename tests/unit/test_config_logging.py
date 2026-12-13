@@ -114,3 +114,11 @@ def test_tracebacks_are_redacted() -> None:
     _RedactingFilter().filter(record)
     line = JsonFormatter().format(record)
     assert "RuntimeError" in line and "AAHdqTcv" not in line
+
+
+def test_litellm_does_not_load_a_local_env_file() -> None:
+    import os
+
+    import knowledge_hub  # noqa: F401
+
+    assert os.environ["LITELLM_MODE"] == "PRODUCTION"  # otherwise `import litellm` runs load_dotenv()

@@ -42,6 +42,8 @@ services:
   knowledge-hub:
     build:
       context: .
+      args:
+        INSTALL_CLAUDE_CODE: ${INSTALL_CLAUDE_CODE:-false}
     image: knowledge-hub:local
     restart: unless-stopped
     environment:
@@ -50,6 +52,7 @@ services:
       TELEGRAM_ALLOWED_USER_IDS: ${TELEGRAM_ALLOWED_USER_IDS:?set TELEGRAM_ALLOWED_USER_IDS in .env}
       # AI provider (LiteLLM reads the key of the provider in use)
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       LLM_CHAT_MODEL: ${LLM_CHAT_MODEL:-anthropic/claude-sonnet-5-5}
       LLM_SUMMARIZER_MODEL: ${LLM_SUMMARIZER_MODEL:-anthropic/claude-sonnet-5-5}

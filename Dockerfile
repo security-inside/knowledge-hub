@@ -15,15 +15,17 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_PYTHON_DOWNLOADS=never \
     UV_PROJECT_ENVIRONMENT=/opt/venv
 WORKDIR /app
+# Claude Code (~300 MB) is only needed for `claude-code/...` models (Claude subscription).
+ARG INSTALL_CLAUDE_CODE=false
 
 # Dependencies first (cached layer), strictly from the lockfile.
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev --extra local-embeddings --no-install-project
+    uv sync --frozen --no-dev --extra local-embeddings $([ "$INSTALL_CLAUDE_CODE" = true ] && echo --extra claude-code) --no-install-project
 
 COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev --extra local-embeddings --no-editable
+    uv sync --frozen --no-dev --extra local-embeddings $([ "$INSTALL_CLAUDE_CODE" = true ] && echo --extra claude-code) --no-editable
 
 # ---------------------------------------------------------------------------------------------
 FROM ${PYTHON_IMAGE} AS runtime

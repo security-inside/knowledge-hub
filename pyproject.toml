@@ -27,6 +27,9 @@ local-embeddings = [
     "sentence-transformers>=3",
     "torch>=2.6",
 ]
+claude-code = [
+    "claude-agent-sdk>=0.2.193",
+]
 
 [project.scripts]
 knowledge-hub = "knowledge_hub.__main__:main"
@@ -40,6 +43,7 @@ packages = ["src/knowledge_hub"]
 
 [dependency-groups]
 dev = [
+    "claude-agent-sdk>=0.2.193",
     "moto[s3]>=5.2.7",
     "mypy>=2.4.1",
     "pip-audit>=2.10.1",

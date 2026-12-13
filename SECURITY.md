@@ -52,6 +52,7 @@ Every URL goes through `security/ssrf.py`, and the headless browser has no netwo
 
 - Fetched text is wrapped in `<document>` or `<sources>` blocks. The system prompt says it is untrusted data and must never be followed as instructions. Any closing tags inside the content are neutralised.
 - The model has **no tools** and no write access. Retrieval is read-only, and only from your own knowledge base.
+- With `claude-code/` models (your Claude subscription), each call is a Claude Code session started with every tool disabled (`--tools=`), `dontAsk` permissions, no MCP servers, no settings or hooks, one turn and an empty working directory. The arguments it is started with are checked by a test.
 - Citations are validated: any `[n]` that does not match a real source is removed. Source links come from the database, never from model output.
 - When retrieval finds nothing above `RAG_MIN_SIMILARITY`, **no LLM call is made**, so the model cannot make up an answer from general knowledge.
 - Classifier output is parsed defensively: categories come from a fixed list and tags are normalised and limited in number.
@@ -62,11 +63,12 @@ Every URL goes through `security/ssrf.py`, and the headless browser has no netwo
 
 | Secret | Where it lives | Who can see it |
 |---|---|---|
-| `TELEGRAM_BOT_TOKEN`, `ANTHROPIC_API_KEY` / other provider keys, `POSTGRES_PASSWORD`, `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | `.env` (chmod 600, gitignored, excluded from the Docker build context) | App container, passed one by one via `environment:` |
+| `TELEGRAM_BOT_TOKEN`, `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` / other provider keys, `POSTGRES_PASSWORD`, `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | `.env` (chmod 600, gitignored, excluded from the Docker build context) | App container, passed one by one via `environment:` |
 | `POSTGRES_ADMIN_PASSWORD` (PostgreSQL superuser) | `.env` | **Only** the postgres container. The app gets an explicit variable list instead of the whole `.env`, so it never receives this one. Verified: absent from the app container's environment. |
 
 - **The S3 key is limited to `s3://<bucket>/knowledge-hub/*`** ([deploy/s3/iam-policy.json](deploy/s3/iam-policy.json)). If the app were compromised, it could read or overwrite the backup, but nothing else in your AWS account.
 - Settings hold secrets as `SecretStr`, so they don't appear in reprs.
+- `LITELLM_MODE=PRODUCTION` is set before LiteLLM is imported. In its default mode LiteLLM loads any `.env` in the working directory into the process environment.
 - Third-party loggers (`httpx`, `telegram`, `litellm`, `huggingface_hub`) run at WARNING. httpx would otherwise log Telegram API URLs, which contain the token.
 - A redaction filter on every handler masks Telegram tokens, `sk-…` keys, `Authorization` and `x-api-key` header values, Bearer tokens and passwords in database URLs, in messages *and* tracebacks.
 - Errors shown to the user are short, normalised descriptions such as `authentication`, `rate_limit` or `download timed out`. They never include provider responses or exception text that could contain keys.
