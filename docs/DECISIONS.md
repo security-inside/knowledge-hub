@@ -224,3 +224,11 @@ The owner's requirements:
 - Each call costs a process start (about a second) on top of the model's latency. That is fine for a personal bot.
 - The token lives in `.env` like the other secrets and is passed one by one through `environment:` (ADR-015).
 
+## ADR-018: The PostgreSQL init script is baked into an image, not bind-mounted
+
+**Context.** The owner deploys from a laptop to a remote Docker host (`DOCKER_HOST=ssh://…`). Bind mounts are resolved on the server, where the repository does not exist. The first remote deployment got an empty `/docker-entrypoint-initdb.d`, so the application role and database were never created.
+
+**Decision.** `deploy/postgres/Dockerfile` copies the init script on top of the pinned `pgvector/pgvector` image. Compose builds it like the application image, and the compose file has no bind mounts left.
+
+**Consequences.** `docker compose up -d --build` works the same locally and remotely. Changing the init script only affects new volumes, as before.
+

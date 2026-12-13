@@ -159,6 +159,12 @@ docker compose up -d --build               # first build ≈ 10 min (CPU torch +
 docker compose logs -f knowledge-hub       # first start downloads BGE-M3 (≈ 2.3 GB)
 ```
 
+**Deploying from another machine.** You can keep the repository and `.env` on your laptop and deploy to the Docker host over SSH. Compose reads `.env` locally, sends the build context (never `.env`) and builds on the server:
+
+```bash
+DOCKER_HOST=ssh://root@docker-host docker compose up -d --build   # or: docker --context <name> compose …
+```
+
 | Variable | Required | Value |
 |---|:---:|---|
 | `TELEGRAM_BOT_TOKEN` | ✅ | Token from @BotFather (one bot per deployment: only one process can poll a bot) |
@@ -319,7 +325,7 @@ src/knowledge_hub/
 ├── telegram/            # PTB adapter, controller, router, HTML formatting
 └── db/                  # SQLAlchemy models, repository, session
 migrations/              # Alembic
-deploy/                  # PostgreSQL init script, S3 IAM policy
+deploy/                  # PostgreSQL image (init script baked in), S3 IAM policy
 scripts/                 # local backup, verification and restore
 tests/                   # unit · integration · opt-in live tests
 ```
