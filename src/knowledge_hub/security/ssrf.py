@@ -328,7 +328,8 @@ class SafeHttpClient:
             if result.status_code >= 400:
                 raise FetchError(
                     f"HTTP {result.status_code}",
-                    retryable=result.status_code >= 500 or result.status_code in (408, 425, 429),
+                    # Non-standard codes (LinkedIn's 999 for bots) are refusals, not outages.
+                    retryable=500 <= result.status_code <= 599 or result.status_code in (408, 425, 429),
                 )
             return result
         raise FetchError(f"too many redirects (> {self.max_redirects})", retryable=False)

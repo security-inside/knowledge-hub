@@ -253,12 +253,15 @@ async def test_content_type_is_validated(web: WebServer) -> None:
 async def test_http_errors_carry_retry_decision(web: WebServer) -> None:
     web.add("/gone", "gone", status=410, content_type="text/plain")
     web.add("/busy", "busy", status=503, content_type="text/plain")
+    web.add("/bots", "no bots", status=999, content_type="text/plain")
     client, _ = make_client(web)
     with pytest.raises(FetchError) as gone:
         await client.fetch("http://news.example.org/gone")
     with pytest.raises(FetchError) as busy:
         await client.fetch("http://news.example.org/busy")
-    assert gone.value.retryable is False and busy.value.retryable is True
+    with pytest.raises(FetchError) as bots:
+        await client.fetch("http://news.example.org/bots")
+    assert gone.value.retryable is False and busy.value.retryable is True and bots.value.retryable is False
     await client.aclose()
 
 
