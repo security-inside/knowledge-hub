@@ -12,7 +12,7 @@ Embeddings, chunks, the reranker and the headless browser were removed. Each lin
 |---|---|
 | Image size | 945 MB (was 3.6 GB+), Claude Code included |
 | Start to healthy | ≈ 12 s; migration `0002` applied on start |
-| Idle | 0 % CPU, ≈ 270 MB RAM |
+| Idle | ≈ 1 % CPU; 270 MB RAM after start, ≈ 420 MB after processing links (1 GB limit) |
 | GitHub repository page | saved in 9.7 s (LLM 7.7 s) |
 | X post linking to a YouTube video | post + video page read, saved in 11.1 s |
 | Long X post (1,075 chars, needs fxtwitter) | full text read; saved in 16.3 s. Found a bug: a link wrapped in backticks kept the backtick (404). Fixed, with a test |

@@ -51,7 +51,7 @@ The bot answers in **Spanish or English**, following you, and finds links **acro
 |---|---|
 | 📥 **Save anything with a link** | Articles, blogs, docs, PDFs and **X posts**. The bot reads the page once (Trafilatura, pypdf, or just its `og:` preview tags) and keeps the link, a title and a 2–3 sentence summary. Up to 5 URLs per message; your note and `#hashtags` are kept. |
 | 🐦 **X posts without an account** | Read through X's public embed endpoint (and fxtwitter for long posts). When a post links somewhere, **the linked page is read too** and is what gets summarised. |
-| ⚡ **Light** | One small LLM call per link (Haiku by default), no embeddings, no browser: a link takes about 10 s (mostly the LLM) and the container idles at ~0 % CPU and under 300 MB RAM. |
+| ⚡ **Light** | One small LLM call per link (Haiku by default), no embeddings, no browser: a link takes about 10 s (mostly the LLM) and the container idles at ~1 % CPU and about 400 MB RAM. |
 | 🔎 **Search** | PostgreSQL full-text search (simple + English + Spanish stemming) over title, summary, keywords and your note. Questions are first expanded into search terms in both languages. |
 | 📚 **Grounded answers** | Numbered `[n]` citations with the original URLs, which come from the database and never from the model. If the search finds nothing, no answer is invented. |
 | ♻️ **No duplicates** | Tracking parameters are stripped; the page's own canonical URL and a content hash catch the rest. |
