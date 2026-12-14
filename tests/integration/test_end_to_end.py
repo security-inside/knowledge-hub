@@ -488,6 +488,16 @@ async def test_unreadable_page_is_kept_without_summary(app: Any, web: WebServer)
     assert hits and hits[0].document_id == doc.id
 
 
+async def test_page_with_only_a_title_is_kept_without_an_llm_call(app: Any, web: WebServer) -> None:
+    web.add("/reel", "<html><head><title>Instagram</title></head><body><script>x()</script></body></html>")
+    await app.service.submit_url("http://news.example.org/reel", note=None, submitted_by=1, notify={})
+    await drain(app)
+    async with app.db.session() as session:
+        doc = (await session.execute(select(Document))).scalar_one()
+        calls = (await session.execute(text("SELECT count(*) FROM llm_usage"))).scalar_one()
+    assert doc.status == "ready" and doc.summary is None and calls == 0
+
+
 async def test_javascript_page_uses_link_preview_tags(app: Any, web: WebServer) -> None:
     web.add(
         "/app",

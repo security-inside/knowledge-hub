@@ -199,6 +199,10 @@ class IngestionPipeline:
         if x.post_id(url):
             return await self.read_post(url)
         page = await self.read_page(url)
+        if not page.text.strip() and not (page.description or "").strip():
+            # Only a bare title (e.g. "Instagram" behind a login wall): nothing to summarise, so
+            # keep the link without spending an LLM call on it.
+            raise PipelineError("the page has no readable content", retryable=False)
         canonical = None
         if page.canonical_url and same_site(page.canonical_url, page.url):
             try:
