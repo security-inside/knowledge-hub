@@ -116,3 +116,23 @@ def test_litellm_does_not_load_a_local_env_file() -> None:
     import knowledge_hub  # noqa: F401
 
     assert os.environ["LITELLM_MODE"] == "PRODUCTION"  # otherwise `import litellm` runs load_dotenv()
+
+
+def test_url_list_files_skip_blanks_comments_and_repeats() -> None:
+    from knowledge_hub.__main__ import read_url_list
+
+    lines = [
+        "# exported chat\n",
+        "https://a.example.org/1\n",
+        "\n",
+        "  https://b.example.org/2  \n",
+        "https://a.example.org/1\n",
+    ]
+    assert read_url_list(lines) == ["https://a.example.org/1", "https://b.example.org/2"]
+
+
+def test_ingest_without_urls_is_an_error(capsys: pytest.CaptureFixture[str]) -> None:
+    from knowledge_hub.__main__ import main
+
+    assert main(["ingest"]) == 2
+    assert "no URLs" in capsys.readouterr().err

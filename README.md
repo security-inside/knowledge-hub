@@ -12,7 +12,7 @@ Ask it a question and it finds what you saved, with the links.
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17%20full--text-4169E1?logo=postgresql&logoColor=white)
 ![Telegram](https://img.shields.io/badge/Telegram-bot-26A5E4?logo=telegram&logoColor=white)
 ![LLM](https://img.shields.io/badge/LLM-Claude%20%7C%20DeepSeek%20via%20LiteLLM-D97757)
-![Tests](https://img.shields.io/badge/tests-300%20passing-2EA44F)
+![Tests](https://img.shields.io/badge/tests-303%20passing-2EA44F)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 </div>
@@ -196,6 +196,26 @@ When `docker compose ps` shows **`healthy`**, open your bot and send `/start`, t
 | `/retry <id>` | Retries a failed document. |
 | `/backup` | Backs up to S3 now. |
 | `/help` | All of the above. |
+
+### Importing many links at once
+
+For a list of links (an old chat, browser bookmarks), skip Telegram: put one URL per line in a file and feed it to the running container. The links go into the same queue, are processed in the background, and send no Telegram message each; follow the progress with `/stats`.
+
+```bash
+docker compose exec -T knowledge-hub knowledge-hub ingest --file - < links.txt
+```
+
+Blank lines and lines starting with `#` are skipped; links already saved are reported as `exists`. As a reference, 503 links (X, GitHub, Instagram, LinkedIn…) took 18 minutes with the default 3 workers and one Haiku call each.
+
+### What each kind of link gives
+
+| Link | What gets saved |
+|---|---|
+| Articles, docs, GitHub, LinkedIn articles, PDFs | Summary of the page |
+| X post | Summary of the post, and of the page it links to if any |
+| Instagram, YouTube and other script-only pages | Summary of the link preview (the caption or description) |
+| Login walls, pages that refuse bots, a bare title | The link only, without a summary (searchable by URL and your note) |
+| Deleted pages (404), deleted or protected X posts, profiles | Nothing: it fails and you are told |
 
 ### Switching to DeepSeek (or anything LiteLLM supports)
 

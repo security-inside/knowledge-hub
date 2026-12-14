@@ -98,14 +98,34 @@ def cmd_check_providers(args: argparse.Namespace) -> int:
     return 0 if not problems else 1
 
 
+def read_url_list(lines: Any) -> list[str]:
+    """URLs from a file: one per line; blank lines and lines starting with ``#`` are skipped."""
+    urls: list[str] = []
+    for line in lines:
+        item = line.strip()
+        if item and not item.startswith("#") and item not in urls:
+            urls.append(item)
+    return urls
+
+
 def cmd_ingest(args: argparse.Namespace) -> int:
     """Submit and process URLs without Telegram (useful for testing and bulk import)."""
     from knowledge_hub.app import App
 
+    urls = list(args.urls)
+    if args.file == "-":
+        urls += read_url_list(sys.stdin)
+    elif args.file:
+        with open(args.file, encoding="utf-8") as source:
+            urls += read_url_list(source)
+    if not urls:
+        print("no URLs given", file=sys.stderr)
+        return 2
+
     async def main() -> int:
         app = await App.create(get_settings())
         try:
-            for url in args.urls:
+            for url in urls:
                 submission = await app.service.submit_url(url, note=args.note, submitted_by=None, notify={})
                 print(
                     json.dumps(
@@ -282,7 +302,8 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_check_providers)
 
     p = sub.add_parser("ingest", help="submit URLs without Telegram")
-    p.add_argument("urls", nargs="+")
+    p.add_argument("urls", nargs="*")
+    p.add_argument("--file", help="file with one URL per line ('-' reads standard input)")
     p.add_argument("--note")
     p.add_argument("--process", action="store_true", help="process the queue now in this process")
     p.set_defaults(func=cmd_ingest)

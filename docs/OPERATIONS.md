@@ -145,6 +145,23 @@ kh check-providers --live                      # one tiny real call per alias
 - **X posts** are read without an account, through X's public embed endpoint. Long posts only come back truncated there, so the app asks fxtwitter (`X_FXTWITTER_URL`, a free third-party service) for their full text. Set `X_FXTWITTER_URL=` to never contact it. Threads, protected accounts and X Articles cannot be read; a deleted post fails with "the post is not available".
 - `FOLLOW_POST_LINKS=false` stops the app from reading the page an X post links to.
 
+## Bulk import
+
+```bash
+docker compose exec -T knowledge-hub knowledge-hub ingest --file - < links.txt   # one URL per line
+```
+
+The container's filesystem is read-only, so the list goes through standard input. URLs can also be given as arguments. Each line prints the outcome (`queued`, `exists`, `in_progress`, `requeued` or the rejection reason); the running workers do the rest. `--process` processes the queue in the command itself instead, for a workers-less setup.
+
+Progress: `/stats` in Telegram, or
+
+```bash
+docker compose exec postgres psql -U postgres -d knowledge_hub -c \
+  "SELECT status, (summary IS NOT NULL) AS summarised, count(*) FROM documents GROUP BY 1, 2"
+```
+
+Links to unreachable hosts are retried with backoff (`JOB_MAX_ATTEMPTS`) before failing, so the last few can take some minutes.
+
 ## Failed documents and the queue
 
 - Transient failures (timeouts, 5xx responses, provider rate limits) retry automatically with exponential backoff and jitter, up to `JOB_MAX_ATTEMPTS` (4). You get a Telegram message when a job is retried and when it fails for good.

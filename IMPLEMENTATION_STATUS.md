@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-14
 
-**Overall: deployed and working on the owner's Docker host (192.168.1.159) with a Claude subscription (`claude-code/` provider) and the real Telegram bot.** S3 backups are not configured yet (`S3_BUCKET` empty).
+**Version 1.0.0. Overall: deployed and working on the owner's Docker host (192.168.1.159) with a Claude subscription (`claude-code/` provider) and the real Telegram bot.** S3 backups are not configured yet (`S3_BUCKET` empty).
 
 ## 2026-12-14: simplified to a link index (ADR-019)
 
@@ -18,6 +18,8 @@ Embeddings, chunks, the reranker and the headless browser were removed. Each lin
 | Long X post (1,075 chars, needs fxtwitter) | full text read; saved in 16.3 s. Found a bug: a link wrapped in backticks kept the backtick (404). Fixed, with a test |
 | Question in Spanish | search terms 3.6 s + answer 4.1 s, correct source cited |
 | Before (old pipeline, same links) | 4–8 min of CPU per link |
+| Bulk import of the owner's 503 old links (`ingest --file`) | 18 min: 442 with summary, 9 link-only, 26 duplicates, 25 failed (deleted X posts, self-hosted host unreachable from inside the LAN, 404s), 2 rejected (non-standard ports). 443 Haiku calls, 0 failures, 3.9 s average |
+| Fixed during the import | LinkedIn answers bots with HTTP 999, which was retried as a server error; a page with only a title (Instagram login wall) got an LLM "summary" saying there was nothing to summarise |
 
 The sections below describe the verification of the original version (with embeddings); its phase notes about BGE-M3, Playwright and hybrid retrieval no longer apply.
 
@@ -40,8 +42,8 @@ The sections below describe the verification of the original version (with embed
 
 | Suite | Result |
 |---|---|
-| `tests/unit` | **230 passed** |
-| `tests/integration` (real PostgreSQL 17 in Docker; Alembic upgrade, downgrade and upgrade; export/import; S3 backup) | **70 passed** |
+| `tests/unit` | **232 passed** |
+| `tests/integration` (real PostgreSQL 17 in Docker; Alembic upgrade, downgrade and upgrade; export/import; S3 backup) | **71 passed** |
 | `tests/live`, default run | 3 skipped (opt-in) |
 | `tests/live` with `KH_LIVE_TESTS=1`: real fetch and real-DNS SSRF blocking | **1 passed** |
 | `tests/live`: Claude / DeepSeek | **not run** (no API keys); Claude verified through the subscription on the real deployment instead |
