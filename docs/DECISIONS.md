@@ -273,7 +273,7 @@ The owner's requirements:
 - **X API with credentials:** the free tier no longer allows reading posts, and paid tiers go against the "free and self-hosted" constraint.
 
 **Consequences.**
-- A link takes seconds; the image loses torch, Chromium and the model volume (≈3.6 GB → a few hundred MB), and the container needs 1 vCPU / 1 GB at most.
+- A link takes seconds; the image loses torch, Chromium and the model volume (≈3.6 GB → 945 MB with Claude Code included), and the container needs 1 vCPU / 1 GB at most.
 - Search matches words, not meaning. The keywords make up for most of it; when a link is not found, the owner's note can add words.
 - Only a summary of each page is searchable, not its full text (the text is still stored, for exports).
 - X threads, protected accounts and X Articles cannot be read. fxtwitter is a third party: it can disappear or learn which public posts are saved. `X_FXTWITTER_URL=` turns it off.

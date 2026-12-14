@@ -193,12 +193,13 @@ async def fetch_post(http: SafeHttpClient, settings: Settings, url: str) -> XPos
 
 
 def _fx_links(tweet: dict[str, Any]) -> list[str]:
-    found = re.findall(r"https?://[^\s<>\"')\]]+", tweet.get("text") or "")
+    # Post text often wraps links in Markdown-like punctuation (`url`, *url*, (url)).
+    found = re.findall(r"https?://[^\s<>\"'`)\]}|*]+", tweet.get("text") or "")
     facets = (tweet.get("raw_text") or {}).get("facets") if isinstance(tweet.get("raw_text"), dict) else None
     for facet in facets or []:
         if isinstance(facet, dict) and isinstance(facet.get("replacement"), str):
             found.append(facet["replacement"])
-    return [u.rstrip(".,;:!?") for u in found]
+    return [u.rstrip(".,;:!?_~") for u in found]
 
 
 def _from_fxtwitter(tweet: dict[str, Any], post: str, url: str) -> XPost:

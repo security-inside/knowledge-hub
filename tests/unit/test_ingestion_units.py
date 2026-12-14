@@ -246,3 +246,8 @@ def test_parse_syndication_rejects_tombstones() -> None:
 
     with pytest.raises(FetchError, match="not available"):
         x.parse_syndication({"__typename": "TweetTombstone"}, "1", "u")
+
+
+def test_fxtwitter_links_drop_surrounding_markdown() -> None:
+    tweet = {"text": "Repo: `https://github.com/a/b` and *https://example.org/x*. (https://example.com/y)"}
+    assert x._fx_links(tweet) == ["https://github.com/a/b", "https://example.org/x", "https://example.com/y"]

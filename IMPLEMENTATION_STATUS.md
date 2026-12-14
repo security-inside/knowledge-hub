@@ -1,8 +1,25 @@
 # Implementation status
 
-Last updated: 2026-12-13
+Last updated: 2026-12-14
 
-**Overall: functionally complete and verified offline and in local Docker. It has not been verified against the live Telegram API or the live Claude API, because those credentials were not available, so it is NOT yet production-verified.** See *Outstanding before production* at the end.
+**Overall: deployed and working on the owner's Docker host (192.168.1.159) with a Claude subscription (`claude-code/` provider) and the real Telegram bot.** S3 backups are not configured yet (`S3_BUCKET` empty).
+
+## 2026-12-14: simplified to a link index (ADR-019)
+
+Embeddings, chunks, the reranker and the headless browser were removed. Each link is read once (an X post: the post and the page it links to), summarised by one Haiku call, and found with PostgreSQL full-text search.
+
+| Check on the real deployment (pro, 1 vCPU / 1 GB limits) | Result |
+|---|---|
+| Image size | 945 MB (was 3.6 GB+), Claude Code included |
+| Start to healthy | ≈ 12 s; migration `0002` applied on start |
+| Idle | 0 % CPU, ≈ 270 MB RAM |
+| GitHub repository page | saved in 9.7 s (LLM 7.7 s) |
+| X post linking to a YouTube video | post + video page read, saved in 11.1 s |
+| Long X post (1,075 chars, needs fxtwitter) | full text read; saved in 16.3 s. Found a bug: a link wrapped in backticks kept the backtick (404). Fixed, with a test |
+| Question in Spanish | search terms 3.6 s + answer 4.1 s, correct source cited |
+| Before (old pipeline, same links) | 4–8 min of CPU per link |
+
+The sections below describe the verification of the original version (with embeddings); its phase notes about BGE-M3, Playwright and hybrid retrieval no longer apply.
 
 ## Phases
 
@@ -19,19 +36,18 @@ Last updated: 2026-12-13
 | 8: Security hardening | ✅ Done | See [SECURITY.md](SECURITY.md). Hardening found and fixed during review: token leak through `Authorization: Bearer` redaction; app role could connect to `postgres` DB; superuser password visible to the app container (moved to a Compose secret, ADR-015). |
 | 9: Final validation | ✅ Done locally | Tests, static analysis, image build, Compose validation, Docker end-to-end, restart and crash recovery, backup and restore. Live Telegram and Claude are pending credentials. |
 
-## Test results (actual, 2026-12-13)
+## Test results (actual, 2026-12-14, simplified version)
 
 | Suite | Result |
 |---|---|
-| `tests/unit` | **232 passed** |
-| `tests/integration` (real PostgreSQL 17 + pgvector in Docker; Alembic upgrade, downgrade and upgrade; export/import; S3 backup) | **66 passed** |
-| `tests/live`, default run | 4 skipped (opt-in) |
+| `tests/unit` | **230 passed** |
+| `tests/integration` (real PostgreSQL 17 in Docker; Alembic upgrade, downgrade and upgrade; export/import; S3 backup) | **70 passed** |
+| `tests/live`, default run | 3 skipped (opt-in) |
 | `tests/live` with `KH_LIVE_TESTS=1`: real fetch and real-DNS SSRF blocking | **1 passed** |
-| `tests/live` with `KH_LIVE_TESTS=1 --extra local-embeddings`: BGE-M3 cross-lingual | **1 passed** (67 s) |
-| `tests/live`: Claude / DeepSeek | **not run**: no `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY` available |
+| `tests/live`: Claude / DeepSeek | **not run** (no API keys); Claude verified through the subscription on the real deployment instead |
 | `ruff check`, `ruff format --check` | clean |
-| `mypy src` (`check_untyped_defs`, `warn_unused_ignores`) | no issues in 39 files |
-| `pip-audit` (base, `local-embeddings` and `claude-code` extras) | no known vulnerabilities |
+| `mypy src` (`check_untyped_defs`, `warn_unused_ignores`) | no issues in 37 files |
+| `pip-audit` (locked dependencies, all extras) | no known vulnerabilities |
 | `alembic check` | no drift between models and migrations |
 | `docker compose config` | valid; refuses to start without the required passwords or secret |
 

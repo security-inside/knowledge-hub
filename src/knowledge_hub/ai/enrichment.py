@@ -21,12 +21,13 @@ later by asking about their topic.
 The document may be a web page, or a social-media post together with the page it links to; in
 that case the linked page is usually what matters, and the post explains why it was shared.
 Return ONLY a JSON object, with no prose and no code fences, with these keys:
-  "title": a short, descriptive title (max 12 words), in the language of the content,
-  "summary": 2 or 3 factual sentences, in the language of the content, saying what it is and
+  "title": a short, descriptive title (max 12 words),
+  "summary": 2 or 3 factual sentences saying what it is and
     why it is interesting (products, tools, techniques, conclusions). Nothing that is not in it.
   "tags": 3 to 6 short lowercase topic tags (no '#'),
   "keywords": 10 to 25 search terms someone might use to look for this later: topic words,
-    synonyms, related concepts, product and project names, in BOTH English and Spanish."""
+    synonyms, related concepts, product and project names, in BOTH English and Spanish.
+Write the title and summary in English if the content is in English, otherwise in Spanish."""
 
 SUMMARIZER_MARKER = "You index links for a personal bookmark collection"
 
