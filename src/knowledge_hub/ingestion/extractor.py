@@ -101,12 +101,24 @@ def _html_metadata(html: str, base_url: str) -> dict[str, str | None]:
                 "//time/@datetime",
             ],
         ),
-        "title": _first(tree, ["//meta[@property='og:title']/@content", "//title/text()"]),
+        "title": _first(
+            tree, ["//meta[@property='og:title']/@content", "//meta[@name='twitter:title']/@content", "//title/text()"]
+        ),
+        # What link previews (Telegram, X, Slack…) show.
+        "description": _first(
+            tree,
+            [
+                "//meta[@property='og:description']/@content",
+                "//meta[@name='description']/@content",
+                "//meta[@name='twitter:description']/@content",
+            ],
+        ),
+        "site_name": _first(tree, ["//meta[@property='og:site_name']/@content"]),
     }
 
 
 def _paragraphs(text: str) -> str:
-    """Trafilatura separates blocks with single newlines; the chunker expects blank lines."""
+    """Trafilatura separates blocks with single newlines; the summary input reads better with blank lines."""
     lines = [line.strip() for line in normalize_text(text).split("\n")]
     return "\n\n".join(line for line in lines if line)
 
@@ -117,7 +129,21 @@ def extract_html(html: str, url: str) -> ExtractedDocument | None:
     )
     meta = _html_metadata(html, url)
     if doc is None or not (doc.text or "").strip():
-        return None
+        # No readable body (JavaScript apps, login walls): the link-preview tags may still say
+        # what the page is about.
+        if not (meta.get("title") or meta.get("description")):
+            return None
+        return ExtractedDocument(
+            url=url,
+            title=meta.get("title"),
+            text=meta.get("description") or "",
+            canonical_url=meta.get("canonical") or None,
+            author=meta.get("author"),
+            published_at=_parse_date(meta.get("published")),
+            description=meta.get("description"),
+            site_name=meta.get("site_name"),
+            extractor="meta-tags",
+        )
     return ExtractedDocument(
         url=url,
         title=(doc.title or meta.get("title") or None),
@@ -125,8 +151,8 @@ def extract_html(html: str, url: str) -> ExtractedDocument | None:
         canonical_url=meta.get("canonical") or None,
         author=doc.author or meta.get("author"),
         published_at=_parse_date(meta.get("published") or doc.date),
-        description=doc.description,
-        site_name=doc.sitename,
+        description=meta.get("description") or doc.description,
+        site_name=doc.sitename or meta.get("site_name"),
         language=doc.language,
         extractor="trafilatura",
     )
@@ -167,11 +193,11 @@ def _parse_pdf_date(value: Any) -> datetime | None:
         return None
 
 
-def extract(fetch: FetchResult) -> ExtractedDocument | None:
+def extract(fetch: FetchResult, pdf_max_pages: int = 20) -> ExtractedDocument | None:
     """Extract content according to the content type. Returns None when HTML yields nothing."""
     ctype = fetch.content_type
     if ctype == "application/pdf" or fetch.body[:5] == b"%PDF-":
-        return extract_pdf(fetch.body, fetch.url)
+        return extract_pdf(fetch.body, fetch.url, max_pages=pdf_max_pages)
     if ctype in ("text/plain", "text/markdown"):
         text = normalize_text(fetch.text())
         first_line = text.split("\n", 1)[0].lstrip("# ").strip()[:200] or None

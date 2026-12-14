@@ -1,4 +1,4 @@
-"""Persistence operations on documents, chunks, tags, embedding models and usage."""
+"""Persistence operations on documents, tags, search and usage."""
 
 from __future__ import annotations
 
@@ -12,9 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from knowledge_hub.db.models import (
     Document,
-    DocumentChunk,
     DocumentTag,
-    EmbeddingModel,
     IngestionJob,
     LlmUsage,
     Tag,
@@ -138,13 +136,6 @@ async def find_other_by_resolved(session: AsyncSession, document_id: int, url: s
     )
 
 
-async def replace_chunks(session: AsyncSession, document_id: int, chunks: list[dict[str, Any]]) -> None:
-    """Replace all chunks of a document (idempotent re-processing)."""
-    await session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document_id))
-    if chunks:
-        await session.execute(pg_insert(DocumentChunk).values([{**c, "document_id": document_id} for c in chunks]))
-
-
 async def set_tags(session: AsyncSession, document_id: int, tags: list[tuple[str, str, str]]) -> None:
     """Replace a document's tags. ``tags`` holds (display name, normalized name, origin)."""
     await session.execute(delete(DocumentTag).where(DocumentTag.document_id == document_id))
@@ -179,37 +170,6 @@ async def document_tags(session: AsyncSession, document_ids: list[int]) -> dict[
     for doc_id, name in rows:
         out.setdefault(doc_id, []).append(name)
     return out
-
-
-# --- Embedding models ----------------------------------------------------------------------
-
-
-async def register_embedding_model(
-    session: AsyncSession, *, provider: str, model_name: str, version: str, dimensions: int, activate: bool
-) -> int:
-    await session.execute(
-        pg_insert(EmbeddingModel)
-        .values(provider=provider, model_name=model_name, version=version, dimensions=dimensions)
-        .on_conflict_do_nothing(constraint="uq_embedding_models_identity")
-    )
-    model_id = (
-        await session.execute(
-            select(EmbeddingModel.id).where(
-                EmbeddingModel.provider == provider,
-                EmbeddingModel.model_name == model_name,
-                EmbeddingModel.version == version,
-                EmbeddingModel.dimensions == dimensions,
-            )
-        )
-    ).scalar_one()
-    if activate:
-        await session.execute(update(EmbeddingModel).where(EmbeddingModel.id != model_id).values(active=False))
-        await session.execute(update(EmbeddingModel).where(EmbeddingModel.id == model_id).values(active=True))
-    return model_id
-
-
-async def active_embedding_model_id(session: AsyncSession) -> int | None:
-    return (await session.execute(select(EmbeddingModel.id).where(EmbeddingModel.active))).scalar()
 
 
 # --- Usage --------------------------------------------------------------------------------
@@ -270,7 +230,6 @@ async def retry_document(
 async def stats(session: AsyncSession) -> dict[str, Any]:
     docs = dict((await session.execute(select(Document.status, func.count()).group_by(Document.status))).all())
     jobs = dict((await session.execute(select(IngestionJob.status, func.count()).group_by(IngestionJob.status))).all())
-    chunks = (await session.execute(select(func.count()).select_from(DocumentChunk))).scalar_one()
     tags = (await session.execute(select(func.count()).select_from(Tag))).scalar_one()
     last_7d = (
         await session.execute(
@@ -298,7 +257,6 @@ async def stats(session: AsyncSession) -> dict[str, Any]:
     return {
         "documents": docs,
         "jobs": jobs,
-        "chunks": chunks,
         "tags": tags,
         "added_last_7d": last_7d,
         "last_indexed_at": last_ready,
@@ -308,3 +266,52 @@ async def stats(session: AsyncSession) -> dict[str, Any]:
         "db_size_bytes": int(db_size),
         "content_bytes": int(content_size),
     }
+
+
+# --- Search ---------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SearchRow:
+    document_id: int
+    title: str
+    url: str
+    link_url: str | None
+    summary: str | None
+    user_note: str | None
+    saved_at: datetime
+    score: float
+
+
+# One tsquery per configuration, OR-ed: "simple" matches words exactly as written (names,
+# products, any language), English and Spanish add stemming. websearch_to_tsquery never raises
+# on user input: quotes make phrases and "or" separates alternatives.
+_SEARCH_SQL = text(
+    """
+    WITH q AS (
+        SELECT websearch_to_tsquery('simple', :q)
+            || websearch_to_tsquery('english', :q)
+            || websearch_to_tsquery('spanish', :q) AS query
+    )
+    SELECT d.id AS document_id,
+           coalesce(d.title, d.original_url) AS title,
+           d.original_url AS url,
+           d.link_url,
+           d.summary,
+           d.user_note,
+           d.created_at AS saved_at,
+           ts_rank_cd(d.search_tsv, q.query, 32) AS score
+    FROM documents d, q
+    WHERE d.status = 'ready' AND d.search_tsv @@ q.query
+    ORDER BY score DESC, d.created_at DESC
+    LIMIT :k
+    """
+)
+
+
+async def search_documents(session: AsyncSession, query: str, limit: int) -> list[SearchRow]:
+    """Full-text search over title, summary, keywords and note. ``query`` uses websearch syntax."""
+    if not query.strip():
+        return []
+    rows = (await session.execute(_SEARCH_SQL, {"q": query, "k": limit})).mappings()
+    return [SearchRow(**dict(row)) for row in rows]

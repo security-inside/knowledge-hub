@@ -12,7 +12,6 @@ dependencies = [
     "httpx>=0.28",
     "litellm>=1.113.3",
     "pgvector>=0.5.1",
-    "playwright>=1.66.0",
     "psycopg[binary]>=3.2",
     "pydantic>=2.9",
     "pydantic-settings>=2.16.4",
@@ -23,10 +22,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-local-embeddings = [
-    "sentence-transformers>=3",
-    "torch>=2.6",
-]
 claude-code = [
     "claude-agent-sdk>=0.2.193",
 ]
@@ -52,15 +47,6 @@ dev = [
     "ruff>=0.17.7",
 ]
 
-# CPU-only PyTorch wheels on Linux (the Docker image): avoids multi-GB CUDA dependencies.
-[[tool.uv.index]]
-name = "pytorch-cpu"
-url = "https://download.pytorch.org/whl/cpu"
-explicit = true
-
-[tool.uv.sources]
-torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
-
 [tool.ruff]
 line-length = 120
 target-version = "py312"
@@ -74,8 +60,6 @@ ignore = ["S101", "RUF001", "RUF002", "RUF003", "RUF012", "SIM905"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S104", "S105", "S106", "S108", "S311", "S603", "S607", "BLE001", "ASYNC"]
 "src/knowledge_hub/i18n.py" = ["E501"]
-# SQL built only from module constants; user input is always a bound parameter.
-"src/knowledge_hub/retrieval/search.py" = ["S608"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -90,7 +74,7 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 markers = [
-    "postgres: needs PostgreSQL with pgvector (Docker or KH_TEST_DATABASE_URL)",
+    "postgres: needs PostgreSQL (Docker or KH_TEST_DATABASE_URL)",
     "live: calls real external services (network, AI providers); skipped unless KH_LIVE_TESTS=1",
 ]
 filterwarnings = ["ignore::DeprecationWarning", "ignore:.*SOCKS.*"]

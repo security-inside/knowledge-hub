@@ -11,19 +11,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import func, select
-
-from knowledge_hub.ai.embeddings import EmbeddingProvider, build_embedding_provider
-from knowledge_hub.ai.enrichment import Enricher
+from knowledge_hub.ai.enrichment import Summarizer
 from knowledge_hub.ai.llm import LlmClient
 from knowledge_hub.config import Settings
 from knowledge_hub.db import repository as repo
-from knowledge_hub.db.models import EMBEDDING_DIMENSIONS, DocumentChunk
 from knowledge_hub.db.session import Database
 from knowledge_hub.ingestion.pipeline import IngestionPipeline
 from knowledge_hub.queue.worker import Worker
 from knowledge_hub.retrieval.rag import RagService
-from knowledge_hub.retrieval.search import BgeReranker, HybridRetriever
+from knowledge_hub.retrieval.search import Searcher
 from knowledge_hub.security.ssrf import SafeHttpClient
 from knowledge_hub.service import KnowledgeService
 
@@ -40,11 +36,9 @@ class App:
     db: Database
     http: SafeHttpClient
     llm: LlmClient
-    embedder: EmbeddingProvider
-    embedding_model_id: int
     pipeline: IngestionPipeline
     worker: Worker
-    retriever: HybridRetriever
+    searcher: Searcher
     rag: RagService
     service: KnowledgeService
 
@@ -55,7 +49,6 @@ class App:
         *,
         db: Database | None = None,
         http: SafeHttpClient | None = None,
-        embedder: EmbeddingProvider | None = None,
     ) -> App:
         db = db or Database(settings)
         http = http or SafeHttpClient(
@@ -67,50 +60,19 @@ class App:
             max_redirects=settings.fetch_max_redirects,
             allowed_ports=settings.fetch_allowed_ports,
         )
-        embedder = embedder or build_embedding_provider(settings)
-        if embedder.dimensions != EMBEDDING_DIMENSIONS:
-            raise StartupError(
-                f"embedding provider has {embedder.dimensions} dimensions but the database column is "
-                f"vector({EMBEDDING_DIMENSIONS}); see docs/OPERATIONS.md (changing the embedding model)"
-            )
-        await embedder.load()
-        async with db.transaction() as session:
-            model_id = await repo.register_embedding_model(
-                session,
-                provider=embedder.provider,
-                model_name=embedder.model_name,
-                version=embedder.version,
-                dimensions=embedder.dimensions,
-                activate=True,
-            )
-            stale = (
-                await session.execute(
-                    select(func.count()).select_from(DocumentChunk).where(DocumentChunk.embedding_model_id != model_id)
-                )
-            ).scalar_one()
-        if stale:
-            log.warning(
-                "chunks embedded with another model are excluded from vector search; run reindex",
-                extra={"stale_chunks": stale, "embedding_model_id": model_id},
-            )
 
         async def record_usage(values: dict[str, Any]) -> None:
             async with db.transaction() as session:
                 await repo.record_llm_usage(session, values)
 
         llm = LlmClient(settings, usage_recorder=record_usage)
-        enricher = Enricher(
-            llm, settings.llm_max_input_chars, settings.llm_summary_max_tokens, settings.llm_classifier_max_tokens
-        )
-        pipeline = IngestionPipeline(settings, db, http, enricher, embedder, model_id)
+        summarizer = Summarizer(llm, settings.llm_max_input_chars, settings.llm_summary_max_tokens)
+        pipeline = IngestionPipeline(settings, db, http, summarizer)
         worker = Worker(settings, db, pipeline)
-        reranker = (
-            BgeReranker(settings.reranker_model, settings.embeddings_device) if settings.reranker == "bge" else None
-        )
-        retriever = HybridRetriever(settings, db, embedder, model_id, reranker)
-        rag = RagService(settings, retriever, llm)
-        service = KnowledgeService(settings, db, retriever, rag, on_enqueued=worker.wake)
-        return cls(settings, db, http, llm, embedder, model_id, pipeline, worker, retriever, rag, service)
+        searcher = Searcher(settings, db, llm)
+        rag = RagService(settings, searcher, llm)
+        service = KnowledgeService(settings, db, searcher, rag, on_enqueued=worker.wake)
+        return cls(settings, db, http, llm, pipeline, worker, searcher, rag, service)
 
     async def close(self) -> None:
         await self.http.aclose()

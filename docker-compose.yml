@@ -56,7 +56,7 @@ services:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       LLM_CHAT_MODEL: ${LLM_CHAT_MODEL:-anthropic/claude-sonnet-5-5}
-      LLM_SUMMARIZER_MODEL: ${LLM_SUMMARIZER_MODEL:-anthropic/claude-sonnet-5-5}
+      LLM_SUMMARIZER_MODEL: ${LLM_SUMMARIZER_MODEL:-anthropic/claude-haiku-5-5}
       LLM_CLASSIFIER_MODEL: ${LLM_CLASSIFIER_MODEL:-anthropic/claude-haiku-5-5}
       # Database (application role; the superuser password is NOT passed here)
       POSTGRES_HOST: postgres
@@ -77,31 +77,23 @@ services:
       LLM_CHAT_FALLBACK: ${LLM_CHAT_FALLBACK:-}
       LLM_SUMMARIZER_FALLBACK: ${LLM_SUMMARIZER_FALLBACK:-}
       LLM_CLASSIFIER_FALLBACK: ${LLM_CLASSIFIER_FALLBACK:-}
-      EMBEDDINGS_PROVIDER: ${EMBEDDINGS_PROVIDER:-bge-m3}
-      EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-BAAI/bge-m3}
-      EMBEDDINGS_REVISION: ${EMBEDDINGS_REVISION:-}
-      RAG_MIN_SIMILARITY: ${RAG_MIN_SIMILARITY:-0.48}
-      RERANKER: ${RERANKER:-none}
-      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
-      BROWSER_ENABLED: ${BROWSER_ENABLED:-true}
-      # Fixed for the container
-      EMBEDDINGS_CACHE_DIR: /models
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-3}
+      FOLLOW_POST_LINKS: ${FOLLOW_POST_LINKS:-true}
+      X_FXTWITTER_URL: ${X_FXTWITTER_URL-https://api.fxtwitter.com}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     depends_on:
       postgres:
         condition: service_healthy
-    volumes:
-      - model-cache:/models
     tmpfs:
-      - /tmp:size=512m,mode=1777
+      - /tmp:size=256m,mode=1777
     networks: [backend, egress]
-    init: true                     # reaps Chromium child processes
+    init: true                     # reaps Claude Code child processes
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: ${KNOWLEDGE_HUB_MEMORY:-4g}
-    cpus: ${KNOWLEDGE_HUB_CPUS:-2}
-    pids_limit: 512
+    mem_limit: ${KNOWLEDGE_HUB_MEMORY:-1g}
+    cpus: ${KNOWLEDGE_HUB_CPUS:-1}
+    pids_limit: 256
     stop_grace_period: 40s         # > SHUTDOWN_GRACE_SECONDS so in-flight jobs are released cleanly
     logging: *logging
 
@@ -112,4 +104,3 @@ networks:
 
 volumes:
   pgdata:
-  model-cache:

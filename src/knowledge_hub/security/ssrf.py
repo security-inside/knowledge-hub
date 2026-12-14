@@ -268,7 +268,7 @@ ALLOWED_CONTENT_TYPES = (
 
 
 class SafeHttpClient:
-    """HTTP client for untrusted URLs. Use :meth:`fetch` for documents and :meth:`raw` for the browser."""
+    """HTTP client for untrusted URLs. Every download goes through :meth:`fetch`."""
 
     def __init__(
         self,
@@ -310,18 +310,6 @@ class SafeHttpClient:
             return await asyncio.wait_for(self._fetch(url, allowed_content_types), timeout=self.total_timeout)
         except TimeoutError as exc:
             raise FetchError("download timed out") from exc
-
-    async def raw(
-        self,
-        method: str,
-        url: str,
-        headers: dict[str, str] | None = None,
-        body: bytes | None = None,
-        max_bytes: int | None = None,
-    ) -> FetchResult:
-        """Single request without following redirects (used to serve browser requests)."""
-        validate_url(url, self.allowed_ports)
-        return await self._request(method, url, headers=headers, body=body, max_bytes=max_bytes or self.max_bytes)
 
     async def _fetch(self, url: str, allowed_types: tuple[str, ...]) -> FetchResult:
         redirects: list[str] = []

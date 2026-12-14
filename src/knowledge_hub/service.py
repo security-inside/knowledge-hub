@@ -16,7 +16,7 @@ from knowledge_hub.db.models import Document
 from knowledge_hub.db.session import Database
 from knowledge_hub.ingestion.urls import canonicalize_url
 from knowledge_hub.retrieval.rag import Answer, RagService
-from knowledge_hub.retrieval.search import HybridRetriever
+from knowledge_hub.retrieval.search import Searcher
 from knowledge_hub.security.ssrf import BlockedDestinationError, validate_url
 
 log = logging.getLogger(__name__)
@@ -40,11 +40,11 @@ class SearchHit:
 
 class KnowledgeService:
     def __init__(
-        self, settings: Settings, db: Database, retriever: HybridRetriever, rag: RagService, on_enqueued: Any = None
+        self, settings: Settings, db: Database, searcher: Searcher, rag: RagService, on_enqueued: Any = None
     ) -> None:
         self.settings = settings
         self.db = db
-        self.retriever = retriever
+        self.searcher = searcher
         self.rag = rag
         self.on_enqueued = on_enqueued or (lambda: None)
 
@@ -76,18 +76,12 @@ class KnowledgeService:
         return await self.rag.answer(question, language)
 
     async def search(self, query: str, limit: int = 8) -> list[SearchHit]:
-        chunks = await self.retriever.search(query, top_k=limit * 3)
-        hits: dict[int, SearchHit] = {}
-        for chunk in chunks:
-            if chunk.document_id in hits:
-                continue
-            snippet = chunk.summary if chunk.kind == "overview" and chunk.summary else chunk.content
-            hits[chunk.document_id] = SearchHit(
-                chunk.document_id, chunk.title or chunk.url, chunk.url, " ".join(snippet.split())[:220], chunk.score
-            )
-            if len(hits) >= limit:
-                break
-        return list(hits.values())
+        """Plain keyword search (no AI)."""
+        rows = await self.searcher.search(query, expand=False, limit=limit)
+        return [
+            SearchHit(r.document_id, r.title, r.link_url or r.url, " ".join((r.summary or "").split())[:220], r.score)
+            for r in rows
+        ]
 
     async def recent(self, limit: int = 10) -> list[Document]:
         async with self.db.session() as session:

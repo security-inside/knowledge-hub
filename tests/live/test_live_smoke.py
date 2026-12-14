@@ -1,7 +1,6 @@
 """Optional smoke tests against real external services. Skipped unless KH_LIVE_TESTS=1.
 
     KH_LIVE_TESTS=1 ANTHROPIC_API_KEY=... uv run pytest tests/live -m live
-    KH_LIVE_TESTS=1 uv run --extra local-embeddings pytest tests/live -m live -k bge
 
 These spend a few tokens and download data; they never run in the normal suite.
 """
@@ -53,23 +52,3 @@ async def test_real_fetch_and_real_dns_blocking() -> None:
         with pytest.raises(BlockedDestinationError):
             await client.fetch(url)
     await client.aclose()
-
-
-async def test_bge_m3_cross_lingual_similarity() -> None:
-    pytest.importorskip("sentence_transformers")
-    from knowledge_hub.ai.embeddings import BgeM3Provider
-
-    provider = BgeM3Provider(make_settings(embeddings_provider="bge-m3"))
-    en, es, other = await provider.embed_documents(
-        [
-            "How to deploy autonomous AI agents on AWS",
-            "Cómo desplegar agentes de IA autónomos en AWS",
-            "A recipe for chocolate cake with strawberries",
-        ]
-    )
-
-    def cos(a: list[float], b: list[float]) -> float:
-        return sum(x * y for x, y in zip(a, b, strict=True))
-
-    assert len(en) == 1024 and provider.version
-    assert cos(en, es) > 0.8 > cos(en, other)

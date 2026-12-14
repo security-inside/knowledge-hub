@@ -106,8 +106,10 @@ def format_document_line(
     return line
 
 
-def format_indexed(doc_id: int, title: str | None, lang: str) -> str:
+def format_indexed(doc_id: int, title: str | None, lang: str, warning: str | None = None) -> str:
     """Short confirmation: saved or not, plus the title to tell documents apart. No summary."""
+    if warning:
+        return t("saved_no_summary", lang, id=doc_id, reason=esc(warning[:200]))
     head = t("indexed", lang, id=doc_id)
     return f"{head}: {esc(title[:150])}" if title else head
 
@@ -132,7 +134,7 @@ def format_stats(stats: dict[str, Any], lang: str) -> str:
         f"{'Documentos' if es else 'Documents'}: <b>{total}</b> "
         f"(✅ {docs.get('ready', 0)} · ⏳ {docs.get('pending', 0) + docs.get('processing', 0)} · "
         f"❌ {docs.get('failed', 0)})",
-        f"{'Fragmentos' if es else 'Chunks'}: {stats['chunks']} · {'Etiquetas' if es else 'Tags'}: {stats['tags']}",
+        f"{'Etiquetas' if es else 'Tags'}: {stats['tags']}",
         f"{'Trabajos en cola' if es else 'Pending jobs'}: {jobs.get('queued', 0) + jobs.get('running', 0)} · "
         f"{'fallidos' if es else 'failed'}: {jobs.get('failed', 0)}",
         f"{'Añadidos (7 días)' if es else 'Added (7 days)'}: {stats['added_last_7d']}",

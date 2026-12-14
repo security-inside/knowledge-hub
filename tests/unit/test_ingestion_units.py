@@ -1,11 +1,12 @@
-"""URL canonicalisation, URL detection, text normalisation, chunking and extraction."""
+"""URL canonicalisation, URL detection, text normalisation, extraction and X posts."""
 
 from __future__ import annotations
 
 import pytest
 
+from knowledge_hub.ingestion import x
 from knowledge_hub.ingestion.extractor import ExtractionError, extract, extract_html, extract_pdf
-from knowledge_hub.ingestion.text import chunk_text, content_hash, estimate_tokens, normalize_text
+from knowledge_hub.ingestion.text import content_hash, normalize_text
 from knowledge_hub.ingestion.urls import canonicalize_url, find_urls, same_site, strip_urls
 from knowledge_hub.security.ssrf import FetchResult
 from tests.conftest import article_html
@@ -92,39 +93,6 @@ def test_content_hash_is_stable() -> None:
     assert content_hash("abc") == content_hash("abc") != content_hash("abd")
 
 
-def test_estimate_tokens() -> None:
-    assert estimate_tokens("") == 0
-    assert 10 <= estimate_tokens("one two three four five six seven eight nine ten") <= 15
-
-
-def test_chunking_respects_target_and_covers_text() -> None:
-    paragraphs = [f"Paragraph {i}. " + "Autonomous agents plan and act with tools. " * 12 for i in range(20)]
-    text = "\n\n".join(paragraphs)
-    chunks = chunk_text(text, target_tokens=300, overlap_tokens=40)
-    assert len(chunks) > 3
-    assert all(c.token_count <= 360 for c in chunks)
-    assert [c.index for c in chunks] == list(range(len(chunks)))
-    for i in range(20):
-        assert any(f"Paragraph {i}." in c.content for c in chunks)
-
-
-def test_chunking_overlaps_consecutive_chunks() -> None:
-    text = "\n\n".join(f"Short paragraph number {i} about vectors." for i in range(60))
-    chunks = chunk_text(text, target_tokens=80, overlap_tokens=20)
-    first_last = chunks[0].content.split("\n\n")[-1]
-    assert first_last in chunks[1].content
-
-
-def test_chunking_splits_huge_paragraph() -> None:
-    text = "word " * 3000
-    chunks = chunk_text(text, target_tokens=200, overlap_tokens=20)
-    assert len(chunks) >= 10 and all(c.token_count <= 260 for c in chunks)
-
-
-def test_chunking_empty() -> None:
-    assert chunk_text("") == []
-
-
 # --- extraction ----------------------------------------------------------------------------
 
 
@@ -207,3 +175,74 @@ def test_source_metadata_contains_fetch_info() -> None:
     meta = doc.source_metadata(fetched)
     assert meta["http_status"] == 200 and meta["content_type"] == "text/html" and meta["redirects"] == 1
     assert meta["extractor"] == "trafilatura"
+
+
+def test_extract_html_link_preview_tags() -> None:
+    html = (
+        '<html><head><meta property="og:title" content="App"><meta property="og:description" content="What it is.">'
+        '<meta property="og:site_name" content="Site"></head><body><script>x()</script></body></html>'
+    )
+    doc = extract_html(html, "https://example.org/app")
+    assert doc is not None and doc.extractor == "meta-tags"
+    assert (doc.title, doc.description, doc.text, doc.site_name) == ("App", "What it is.", "What it is.", "Site")
+
+
+# --- X posts ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("url", "post"),
+    [
+        ("https://x.com/aleco_rodri/status/2131942532166672629?s=52", "2131942532166672629"),
+        ("https://twitter.com/someone/status/123456789/photo/1", "123456789"),
+        ("https://mobile.x.com/i/web/status/987654321", "987654321"),
+        ("https://x.com/someone", None),
+        ("https://x.com/someone/likes", None),
+        ("https://example.org/someone/status/123456789", None),
+    ],
+)
+def test_x_post_id(url: str, post: str | None) -> None:
+    assert x.post_id(url) == post
+
+
+def test_x_token_is_compact_base36() -> None:
+    token = x._token("2131942532166672629")
+    assert token and "0" not in token and "." not in token and token.isalnum()
+
+
+def test_parse_syndication_expands_links_and_drops_media() -> None:
+    data = {
+        "__typename": "Tweet",
+        "text": "Guide https://t.co/a1 and tool https://t.co/b2 https://t.co/pic9",
+        "entities": {
+            "urls": [
+                {"url": "https://t.co/a1", "expanded_url": "https://youtu.be/xyz"},
+                {"url": "https://t.co/b2", "expanded_url": "https://github.com/o/r"},
+            ]
+        },
+        "user": {"screen_name": "dev", "name": "Dev"},
+        "quoted_tweet": {"text": "quoted https://t.co/q", "entities": {"urls": []}},
+        "card": {"binding_values": {"title": {"string_value": "Video"}}},
+    }
+    post = x.parse_syndication(data, "1", "https://x.com/dev/status/1")
+    assert post.text == "Guide https://youtu.be/xyz and tool https://github.com/o/r"
+    assert post.links == ["https://youtu.be/xyz", "https://github.com/o/r"]
+    assert post.author == "dev" and post.card_title == "Video" and post.quoted_text == "quoted"
+    assert post.full_text and not post.long_post
+
+
+def test_parse_syndication_flags_long_posts_and_ignores_x_links() -> None:
+    data = {
+        "text": "Thread start https://t.co/a",
+        "entities": {"urls": [{"url": "https://t.co/a", "expanded_url": "https://x.com/dev/status/2"}]},
+        "note_tweet": {"id": "n"},
+    }
+    post = x.parse_syndication(data, "1", "u")
+    assert post.long_post and not post.full_text and post.links == []
+
+
+def test_parse_syndication_rejects_tombstones() -> None:
+    from knowledge_hub.security.ssrf import FetchError
+
+    with pytest.raises(FetchError, match="not available"):
+        x.parse_syndication({"__typename": "TweetTombstone"}, "1", "u")

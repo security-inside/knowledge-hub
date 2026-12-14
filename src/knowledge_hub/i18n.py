@@ -55,6 +55,10 @@ MESSAGES: dict[str, dict[str, str]] = {
     "in_progress": {"en": "⏳ #{id} is already being processed.", "es": "⏳ #{id} ya se está procesando."},
     "requeued": {"en": "🔁 #{id} had failed — queued again.", "es": "🔁 #{id} había fallado — vuelve a la cola."},
     "indexed": {"en": "✅ Saved #{id}", "es": "✅ Guardado #{id}"},
+    "saved_no_summary": {
+        "en": "✅ Saved #{id}, but without a summary: I could not read the page ({reason}).",
+        "es": "✅ Guardado #{id}, pero sin resumen: no pude leer la página ({reason}).",
+    },
     "duplicate": {
         "en": "📚 Same document as #{orig} ({title}) — not saved twice.",
         "es": "📚 Es el mismo documento que #{orig} ({title}) — no se guarda dos veces.",

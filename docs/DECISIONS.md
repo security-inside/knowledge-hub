@@ -5,6 +5,10 @@ python-telegram-bot, LiteLLM SDK, Claude, BGE-M3, Trafilatura, Playwright fallba
 PostgreSQL queue, long polling, two containers) are not repeated here. This file records
 the decisions taken **within** those constraints.
 
+**ADR-019 simplified the system:** BGE-M3, Playwright and the chunk-based hybrid retrieval were
+removed at the owner's request. ADR-003, 004, 006, 007 and 014 are kept for history and marked
+*superseded*; ADR-005 was adapted.
+
 ---
 
 ## ADR-001 — One process, asyncio, two containers
@@ -39,6 +43,8 @@ rebinding); an egress proxy such as Smokescreen (extra container).
 
 ## ADR-003 — Playwright never touches the network directly
 
+*Superseded by ADR-019.*
+
 **Decision.** When Playwright is used, every browser request is intercepted with
 `page.route("**/*")` and served by `SafeHttpClient` (`route.fulfill`). Chromium therefore
 never opens a socket itself; the SSRF controls of ADR-002 apply to every sub-resource.
@@ -49,6 +55,8 @@ cap on request count and total bytes.
 host-level validation inside Chromium would be bypassable by DNS rebinding.
 
 ## ADR-004 — Embeddings: one `vector(1024)` column, filtered by model
+
+*Superseded by ADR-019.*
 
 **Decision.** `document_chunks.embedding` is `vector(1024)` with an HNSW cosine index.
 Each chunk stores `embedding_model_id`. Queries always filter on the *active* model, so
@@ -68,6 +76,10 @@ indexes (index creation outside Alembic).
 
 ## ADR-005 — Multilingual full-text search
 
+*Adapted by ADR-019:* the index now lives on `documents.search_tsv` and adds the `simple`
+configuration, because keywords include product names that must match unstemmed; queries use
+`websearch_to_tsquery` with OR-ed terms produced by the LLM, not whole sentences.
+
 **Decision.** `document_chunks.search_tsv` is a stored generated column combining
 `to_tsvector('english', …)` and `to_tsvector('spanish', …)`, so stemmed matches work in
 both languages without detecting the language (an unstemmed `simple` vector was rejected:
@@ -80,6 +92,8 @@ vector path.
 
 ## ADR-006 — Hybrid fusion with weighted Reciprocal Rank Fusion
 
+*Superseded by ADR-019.*
+
 **Decision.** Vector and full-text candidates are fused with weighted RRF
 (`w / (k + rank)`, `k = 60`). RRF needs no score normalisation between cosine similarity
 and `ts_rank_cd`. A vector candidate must exceed `RAG_MIN_SIMILARITY`; if neither path
@@ -87,6 +101,8 @@ yields a candidate, the bot answers "not in your knowledge base" **without calli
 LLM**. Reranking is an optional interface (`RERANKER=none|bge`), off by default.
 
 ## ADR-007 — Overview chunk per document
+
+*Superseded by ADR-019.*
 
 **Decision.** Besides the content chunks, each document gets one `overview` chunk containing
 title, AI summary, tags and the user's note. Questions like "find the article I shared about
@@ -158,6 +174,8 @@ paragraph boundaries below 4096 characters, each part escaped independently so t
 never split.
 
 ## ADR-014 — Python 3.12, uv, CPU-only torch in the image
+
+*Superseded by ADR-019.*
 
 **Decision.** Python 3.12 (a conservative, widely supported baseline), dependencies
 locked with `uv.lock`. Local embeddings (`sentence-transformers`, `torch`) are an optional
@@ -232,3 +250,30 @@ The owner's requirements:
 
 **Consequences.** `docker compose up -d --build` works the same locally and remotely. Changing the init script only affects new volumes, as before.
 
+## ADR-019: A link index, not a document store: one page, one LLM call, full-text search
+
+**Context.** In the first real deployment each link took 4–8 minutes of CPU: up to 15 MiB downloaded, a headless browser for script-heavy pages, a summary call, a classification call, then hundreds of ~350-token chunks embedded with BGE-M3 on CPU. The owner only needs to find links again later: "store the link and a short description of its content". Most links are X posts, which a plain download cannot read.
+
+**Decision.**
+- **Read one level.** The URL is fetched once with `SafeHttpClient` (5 MiB) and extracted with Trafilatura / pypdf. A page without a readable body falls back to its `og:`/meta preview tags, the same text a chat app shows for the link. No browser.
+- **X posts** are read from X's public embed JSON (`cdn.syndication.twimg.com/tweet-result`, the endpoint embedded posts use; no account). Long posts come back truncated there, so fxtwitter (`api.fxtwitter.com`) is asked for the full text. If the post links to a page (not to X), **that page is read too**, because it is usually what the post is about. Never further than that.
+- **One LLM call per link** (`knowledge-summarizer`, Haiku by default, at most 6,000 characters of input) returns JSON: title, a 2–3 sentence summary, tags, and 10–25 search keywords in English and Spanish.
+- **Search is PostgreSQL full-text** over `documents.search_tsv`, a generated column over title, summary, keywords and the owner's note, with the simple, English and Spanish configurations. A question is first turned into bilingual search terms by `knowledge-classifier`; the answer is generated from the summaries as before (citations from the database).
+- Migration `0002` drops `document_chunks` and `embedding_models`. The pgvector image and extension stay, harmless, so that existing volumes keep working.
+- A page that refuses the download (401/403) or has no text is **saved without a summary** with a warning, so the link is never lost. 404/410, blocked URLs and unavailable posts still fail.
+
+**Why the app downloads the page itself instead of asking Claude to read the URL (WebFetch).** It was considered, because it would remove the extraction code.
+- It needs a tool-enabled session; ADR-017 keeps every Claude Code session tool-less because the input is untrusted.
+- WebFetch runs a model of its own over the page: it is slower and uses more of the plan than one call over 6,000 characters of text.
+- It cannot read X posts either, and it would bypass the SSRF controls (it could be pointed at internal addresses by a redirect we no longer see).
+- It ties ingestion to Anthropic; the LiteLLM aliases keep DeepSeek or any other provider possible.
+
+**Alternatives dropped.**
+- **Keep embeddings, drop only the browser:** still minutes of CPU per link and ~2.3 GB of weights, for semantic recall that bilingual keywords chosen by the model give well enough on a personal collection of summaries.
+- **X API with credentials:** the free tier no longer allows reading posts, and paid tiers go against the "free and self-hosted" constraint.
+
+**Consequences.**
+- A link takes seconds; the image loses torch, Chromium and the model volume (≈3.6 GB → a few hundred MB), and the container needs 1 vCPU / 1 GB at most.
+- Search matches words, not meaning. The keywords make up for most of it; when a link is not found, the owner's note can add words.
+- Only a summary of each page is searchable, not its full text (the text is still stored, for exports).
+- X threads, protected accounts and X Articles cannot be read. fxtwitter is a third party: it can disappear or learn which public posts are saved. `X_FXTWITTER_URL=` turns it off.

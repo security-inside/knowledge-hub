@@ -1,4 +1,4 @@
-"""PostgreSQL integration: migrations, pgvector, persistence, de-duplication and the job queue."""
+"""PostgreSQL integration: migrations, search, persistence, de-duplication and the job queue."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select, text
 
 from knowledge_hub.db import repository as repo
-from knowledge_hub.db.models import Document, DocumentChunk, IngestionJob
+from knowledge_hub.db.models import Document, IngestionJob
 from knowledge_hub.db.session import Database
 from knowledge_hub.ingestion.urls import canonicalize_url
 from knowledge_hub.queue import jobs as q
@@ -46,28 +46,18 @@ def test_migrations_downgrade_and_upgrade_cleanly(migrated_url: str) -> None:
     run_alembic(migrated_url, "check")  # models and migrations agree (no drift)
 
 
-async def test_pgvector_and_schema(db: Database) -> None:
+async def test_schema(db: Database) -> None:
     async with db.session() as session:
-        version = (await session.execute(text("SELECT extversion FROM pg_extension WHERE extname='vector'"))).scalar()
         tables = set(
             (await session.execute(text("SELECT tablename FROM pg_tables WHERE schemaname='public'"))).scalars()
         )
         indexes = set(
             (await session.execute(text("SELECT indexname FROM pg_indexes WHERE schemaname='public'"))).scalars()
         )
-    assert version is not None
+    assert {"documents", "ingestion_jobs", "tags", "document_tags", "llm_usage"} <= tables
+    assert not {"document_chunks", "embedding_models"} & tables
     assert {
-        "documents",
-        "document_chunks",
-        "ingestion_jobs",
-        "tags",
-        "document_tags",
-        "embedding_models",
-        "llm_usage",
-    } <= tables
-    assert {
-        "ix_document_chunks_embedding_hnsw",
-        "ix_document_chunks_search_tsv",
+        "ix_documents_search_tsv",
         "uq_ingestion_jobs_one_active_per_document",
         "uq_documents_canonical_url",
     } <= indexes
@@ -81,107 +71,46 @@ async def test_check_constraints(db: Database) -> None:
             )
 
 
-async def test_vector_similarity_and_model_constraint(db: Database) -> None:
+async def _ready(db: Database, url: str, **values: Any) -> int:
     async with db.transaction() as session:
-        model_id = await repo.register_embedding_model(
-            session, provider="t", model_name="m", version="1", dimensions=1024, activate=True
-        )
         doc_id = (
             await session.execute(
                 text(
-                    "INSERT INTO documents (original_url, canonical_url, status) VALUES ('a','a','ready') RETURNING id"
-                )
+                    "INSERT INTO documents (original_url, canonical_url, status) VALUES (:u, :u, 'ready') RETURNING id"
+                ),
+                {"u": url},
             )
-        ).scalar()
-        rows = []
-        for i, axis in enumerate([0, 1, 2]):
-            vec = [0.0] * 1024
-            vec[axis] = 1.0
-            rows.append(
-                {
-                    "chunk_index": i,
-                    "kind": "content",
-                    "content": f"c{i}",
-                    "token_count": 1,
-                    "embedding": vec,
-                    "embedding_model_id": model_id,
-                }
-            )
-        await repo.replace_chunks(session, doc_id, rows)
-    query = [0.0] * 1024
-    query[1] = 0.9
-    query[2] = 0.1
+        ).scalar_one()
+        await repo.save_extraction(session, doc_id, values)
+    return int(doc_id)
+
+
+async def test_search_matches_title_summary_keywords_and_note(db: Database) -> None:
+    agents = await _ready(
+        db, "a", title="Deploying autonomous agents", summary="How to run them securely.", keywords="llm tools"
+    )
+    spanish = await _ready(db, "b", title="Desplegando agentes autónomos", summary="De forma segura.")
+    noted = await _ready(db, "c", title="Pricing page", user_note="competitor for #saas")
+    await _ready(db, "d", title="Pasta recipes", summary="Cooking.")
     async with db.session() as session:
-        from pgvector.sqlalchemy import Vector
-        from sqlalchemy import bindparam
+        stemmed = [r.document_id for r in await repo.search_documents(session, "deploy or agent", 10)]
+        spanish_stem = [r.document_id for r in await repo.search_documents(session, "agente autónomo", 10)]
+        keyword = [r.document_id for r in await repo.search_documents(session, "llm", 10)]
+        note = [r.document_id for r in await repo.search_documents(session, "competitor", 10)]
+        phrase = [r.document_id for r in await repo.search_documents(session, '"autonomous agents"', 10)]
+        nothing = await repo.search_documents(session, "kubernetes", 10)
+        injection = await repo.search_documents(session, "') OR 1=1 --", 10)
+    assert agents in stemmed and spanish not in phrase
+    assert spanish in spanish_stem and keyword == [agents] and note == [noted] and phrase == [agents]
+    assert nothing == [] and injection == []
 
-        stmt = text(
-            "SELECT content, 1 - (embedding <=> :q) AS sim FROM document_chunks ORDER BY embedding <=> :q"
-        ).bindparams(bindparam("q", type_=Vector(1024)))
-        ordered = (await session.execute(stmt, {"q": query})).all()
-    assert [r[0] for r in ordered] == ["c1", "c2", "c0"] and ordered[0][1] > 0.99
-    with pytest.raises(Exception, match="embedding_has_model"):
-        async with db.transaction() as session:
-            await session.execute(text("UPDATE document_chunks SET embedding_model_id = NULL"))
 
-
-async def test_full_text_search_column_stems_english_and_spanish(db: Database) -> None:
+async def test_search_ignores_documents_that_are_not_ready(db: Database) -> None:
+    await submit(db, "https://news.example.org/pending")
     async with db.transaction() as session:
-        doc_id = (
-            await session.execute(
-                text("INSERT INTO documents (original_url, canonical_url) VALUES ('b','b') RETURNING id")
-            )
-        ).scalar()
-        await repo.replace_chunks(
-            session,
-            doc_id,
-            [
-                {
-                    "chunk_index": 0,
-                    "kind": "content",
-                    "content": "Deploying autonomous agents securely",
-                    "token_count": 4,
-                    "embedding": None,
-                    "embedding_model_id": None,
-                },
-                {
-                    "chunk_index": 1,
-                    "kind": "content",
-                    "content": "Desplegando agentes autónomos de forma segura",
-                    "token_count": 6,
-                    "embedding": None,
-                    "embedding_model_id": None,
-                },
-            ],
-        )
+        await session.execute(text("UPDATE documents SET title = 'kubernetes guide'"))
     async with db.session() as session:
-        en = (
-            (
-                await session.execute(
-                    text(
-                        "SELECT chunk_index FROM document_chunks "
-                        "WHERE search_tsv @@ plainto_tsquery('english', 'deploy agent')"
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        es = (
-            (
-                await session.execute(
-                    text(
-                        "SELECT chunk_index FROM document_chunks "
-                        "WHERE search_tsv @@ plainto_tsquery('spanish', 'agente autónomo')"
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-    assert en == [0]
-    # Spanish stems ("agent", "autonom") also match the English chunk: a useful cross-language bonus.
-    assert 1 in es
+        assert await repo.search_documents(session, "kubernetes", 10) == []
 
 
 # --- submission & de-duplication ------------------------------------------------------------
@@ -243,20 +172,6 @@ async def test_tags_and_delete_cascade(db: Database) -> None:
             result.document_id,
             [("aws", "aws", "ai"), ("aws", "aws", "user"), ("security", "security", "user")],
         )
-        await repo.replace_chunks(
-            session,
-            result.document_id,
-            [
-                {
-                    "chunk_index": 0,
-                    "kind": "content",
-                    "content": "x",
-                    "token_count": 1,
-                    "embedding": None,
-                    "embedding_model_id": None,
-                }
-            ],
-        )
     async with db.session() as session:
         assert await repo.document_tags(session, [result.document_id]) == {result.document_id: ["security", "aws"]}
     async with db.transaction() as session:
@@ -265,27 +180,12 @@ async def test_tags_and_delete_cascade(db: Database) -> None:
         counts = (
             await session.execute(
                 text(
-                    "SELECT (SELECT count(*) FROM document_chunks), (SELECT count(*) FROM document_tags), "
+                    "SELECT (SELECT count(*) FROM document_tags), "
                     "(SELECT count(*) FROM ingestion_jobs), (SELECT count(*) FROM tags)"
                 )
             )
         ).one()
-    assert tuple(counts) == (0, 0, 0, 2)  # tags remain for reuse
-
-
-async def test_embedding_model_registry_single_active(db: Database) -> None:
-    async with db.transaction() as session:
-        a = await repo.register_embedding_model(
-            session, provider="local", model_name="A", version="1", dimensions=1024, activate=True
-        )
-        b = await repo.register_embedding_model(
-            session, provider="local", model_name="B", version="1", dimensions=1024, activate=True
-        )
-        a2 = await repo.register_embedding_model(
-            session, provider="local", model_name="A", version="1", dimensions=1024, activate=False
-        )
-        assert a == a2 and a != b
-        assert await repo.active_embedding_model_id(session) == b
+    assert tuple(counts) == (0, 0, 2)  # tags remain for reuse
 
 
 # --- queue --------------------------------------------------------------------------------
@@ -458,5 +358,5 @@ async def test_document_model_relationships(db: Database) -> None:
     result = await submit(db, "https://news.example.org/rel2")
     async with db.session() as session:
         doc = (await session.execute(select(Document).where(Document.id == result.document_id))).scalar_one()
-        chunks = (await session.execute(select(DocumentChunk).where(DocumentChunk.document_id == doc.id))).all()
-    assert chunks == [] and make_settings().job_max_attempts == 4
+        tags = await session.run_sync(lambda _: list(doc.tags))
+    assert tags == [] and make_settings().job_max_attempts == 4

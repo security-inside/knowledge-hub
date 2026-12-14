@@ -21,24 +21,18 @@ ARG INSTALL_CLAUDE_CODE=false
 # Dependencies first (cached layer), strictly from the lockfile.
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev --extra local-embeddings $([ "$INSTALL_CLAUDE_CODE" = true ] && echo --extra claude-code) --no-install-project
+    uv sync --frozen --no-dev $([ "$INSTALL_CLAUDE_CODE" = true ] && echo --extra claude-code) --no-install-project
 
 COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev --extra local-embeddings $([ "$INSTALL_CLAUDE_CODE" = true ] && echo --extra claude-code) --no-editable
+    uv sync --frozen --no-dev $([ "$INSTALL_CLAUDE_CODE" = true ] && echo --extra claude-code) --no-editable
 
 # ---------------------------------------------------------------------------------------------
 FROM ${PYTHON_IMAGE} AS runtime
 
-ARG INSTALL_BROWSER=true
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
-    HF_HOME=/models \
-    HF_HUB_DISABLE_TELEMETRY=1 \
-    HF_HUB_DISABLE_PROGRESS_BARS=1 \
-    TOKENIZERS_PARALLELISM=false \
     LITELLM_LOCAL_MODEL_COST_MAP=True \
     HOME=/tmp
 
@@ -49,18 +43,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends postgresql-client-17 \
     && rm -rf /var/lib/apt/lists/*
 
-# Headless Chromium (only used as an extraction fallback) and its system libraries.
-# libatomic1 is needed by Playwright's bundled Node.js driver on some architectures (arm64).
-RUN if [ "$INSTALL_BROWSER" = "true" ]; then \
-        apt-get update \
-        && apt-get install -y --no-install-recommends libatomic1 \
-        && playwright install --with-deps --only-shell chromium \
-        && rm -rf /var/lib/apt/lists/* /tmp/*; \
-    fi
-
 RUN groupadd --system --gid 10001 app \
-    && useradd --system --uid 10001 --gid app --home-dir /tmp --shell /usr/sbin/nologin app \
-    && mkdir -p /models && chown app:app /models
+    && useradd --system --uid 10001 --gid app --home-dir /tmp --shell /usr/sbin/nologin app
 
 WORKDIR /app
 COPY --chown=root:root alembic.ini ./
@@ -68,7 +52,6 @@ COPY --chown=root:root migrations ./migrations
 
 USER app
 STOPSIGNAL SIGTERM
-# Long start period: the first start downloads the BGE-M3 weights (~2.3 GB) into /models.
-HEALTHCHECK --interval=30s --timeout=10s --start-period=15m --retries=3 \
+HEALTHCHECK --interval=30s --timeout=10s --start-period=2m --retries=3 \
     CMD ["knowledge-hub", "healthcheck"]
 CMD ["knowledge-hub", "run", "--migrate"]

@@ -4,15 +4,14 @@
 
 **Your personal, self-hosted second brain, operated entirely from a private Telegram bot.**
 
-Send it a link and it reads, summarises, tags and remembers it.
-Ask it a question and it answers from *what you saved*, with sources.
+Send it a link and it saves it with a short summary and search keywords.
+Ask it a question and it finds what you saved, with the links.
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17%20%2B%20pgvector-4169E1?logo=postgresql&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17%20full--text-4169E1?logo=postgresql&logoColor=white)
 ![Telegram](https://img.shields.io/badge/Telegram-bot-26A5E4?logo=telegram&logoColor=white)
 ![LLM](https://img.shields.io/badge/LLM-Claude%20%7C%20DeepSeek%20via%20LiteLLM-D97757)
-![Embeddings](https://img.shields.io/badge/Embeddings-BGE--M3%20(local)-FFB000)
 ![Tests](https://img.shields.io/badge/tests-298%20passing-2EA44F)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -24,16 +23,14 @@ Ask it a question and it answers from *what you saved*, with sources.
 
 ```text
 You  ▸ https://www.anthropic.com/engineering/building-effective-agents  must read #agents
-Bot  ▸ 📥 Received — queued for processing (#42)
-Bot  ▸ ✅ Indexed #42
-       Building effective agents
-       A practical guide to agent design: start with simple, composable patterns
-       (prompt chaining, routing, orchestrator-workers) before reaching for autonomy…
-       #agents #llm #architecture #tool-use
+Bot  ▸ ✅ Guardado #42
+
+You  ▸ https://x.com/someone/status/1234567890123456789
+Bot  ▸ ✅ Guardado #43            (the post and the page it links to)
 
 You  ▸ ¿Qué he guardado sobre cómo diseñar agentes de IA?
-Bot  ▸ Tienes guardada una guía que recomienda empezar por patrones simples y
-       componibles antes que agentes autónomos [1], y un artículo sobre …  [2]
+Bot  ▸ Tienes una guía que recomienda empezar por patrones simples y componibles
+       antes que agentes autónomos [1], y un repositorio de ejemplos [2].
 
        Fuentes
        [1] Building effective agents (#42)
@@ -46,21 +43,22 @@ Bot  ▸ 🤷 I found nothing relevant in your knowledge base about that.
 
 *(Illustrative conversation; the message formats are the bot's real ones.)*
 
-The bot answers in **Spanish or English**, following you, and finds documents **across languages**: ask in Spanish, get English articles. When nothing relevant is saved, it says so instead of making things up.
+The bot answers in **Spanish or English**, following you, and finds links **across languages**: every summary is indexed with keywords in both languages, and your question is turned into search terms in both. When nothing relevant is saved, it says so instead of making things up.
 
 ## 🚀 Features
 
 | | |
 |---|---|
-| 📥 **Save anything with a link** | Articles, blogs, docs, PDFs. Readable text extraction (Trafilatura, pypdf) with a headless-Chromium fallback for JavaScript-heavy pages. Up to 5 URLs per message; your note and `#hashtags` are kept. |
-| 🤖 **AI enrichment** | A summary, up to 3 categories from a fixed list, up to 8 tags, language and main subject for every document. |
-| 🔎 **Hybrid retrieval (RAG)** | Local BGE-M3 vectors (HNSW) + English/Spanish full-text search, fused with weighted reciprocal rank fusion. An optional BGE reranker improves ordering. |
-| 📚 **Grounded answers** | Numbered `[n]` citations with the original URLs, which come from the database and never from the model. If retrieval finds nothing, no LLM call is made. |
+| 📥 **Save anything with a link** | Articles, blogs, docs, PDFs and **X posts**. The bot reads the page once (Trafilatura, pypdf, or just its `og:` preview tags) and keeps the link, a title and a 2–3 sentence summary. Up to 5 URLs per message; your note and `#hashtags` are kept. |
+| 🐦 **X posts without an account** | Read through X's public embed endpoint (and fxtwitter for long posts). When a post links somewhere, **the linked page is read too** and is what gets summarised. |
+| ⚡ **Light** | One small LLM call per link (Haiku by default), no embeddings, no browser: a link takes seconds and the container idles at ~0 % CPU and ~150 MB RAM. |
+| 🔎 **Search** | PostgreSQL full-text search (simple + English + Spanish stemming) over title, summary, keywords and your note. Questions are first expanded into search terms in both languages. |
+| 📚 **Grounded answers** | Numbered `[n]` citations with the original URLs, which come from the database and never from the model. If the search finds nothing, no answer is invented. |
 | ♻️ **No duplicates** | Tracking parameters are stripped; the page's own canonical URL and a content hash catch the rest. |
 | 🧱 **Persistent queue** | PostgreSQL-backed jobs with leases, retries and crash recovery. Restarts never lose work. |
 | 🔁 **Provider-independent** | The LiteLLM SDK sits behind logical model aliases. Claude by default (API key or your Pro/Max subscription); DeepSeek or others by changing one line. |
 | 💾 **Daily backup to S3** | A PostgreSQL dump + a portable JSON export, uploaded every night, with an alert in Telegram if it fails. |
-| 🛡️ **Secure by default** | Telegram allowlist, SSRF protection with DNS pinning (the headless browser included), secret redaction in logs, a read-only non-root container and no published ports. |
+| 🛡️ **Secure by default** | Telegram allowlist, SSRF protection with DNS pinning, secret redaction in logs, a read-only non-root container and no published ports. |
 
 ## 🏗️ Architecture
 
@@ -73,28 +71,27 @@ flowchart LR
         subgraph app["knowledge-hub container"]
             B[Telegram bot] --> Q[(Job queue)]
             Q --> W[Workers]
-            W --> X[SSRF-safe fetcher<br/>Trafilatura · pypdf · Chromium]
-            W --> E[BGE-M3 embeddings<br/>local, CPU]
-            B --> R[Hybrid retrieval + RAG]
+            W --> X[SSRF-safe fetcher<br/>Trafilatura · pypdf · og: tags · X]
+            B --> R[Search + answers]
             S[Daily backup]
         end
-        P[(PostgreSQL 17<br/>+ pgvector)]
+        P[(PostgreSQL 17<br/>full-text search)]
     end
 
     W <--> P
     R <--> P
     S --> P
-    X -->|HTTPS| WEB[(🌐 The web)]
-    W -->|summaries, tags| LLM[[Claude / DeepSeek<br/>via LiteLLM]]
-    R -->|answers| LLM
+    X -->|HTTPS, one page<br/>+ the page an X post links to| WEB[(🌐 The web)]
+    W -->|one call: title, summary, keywords| LLM[[Claude / DeepSeek<br/>via LiteLLM]]
+    R -->|search terms, answers| LLM
     S -->|dump + export| S3[(☁️ S3)]
 ```
 
-- **Two containers, nothing else.** No Redis, no message broker, no n8n, no webhook. PostgreSQL is the queue, the vector store and the source of truth.
+- **Two containers, nothing else.** No Redis, no message broker, no vector store. PostgreSQL is the queue, the search index and the source of truth.
 - **PostgreSQL sits on an internal network.** No ports are published; the app only makes outbound connections.
-- **Embeddings run locally.** The AI provider receives document text (to summarise it) and your questions; your vectors never leave the host.
+- **The AI provider receives** a page's text (at most 6,000 characters, to summarise it) and your questions.
 
-How a link becomes knowledge:
+How a link is saved:
 
 ```mermaid
 sequenceDiagram
@@ -108,12 +105,13 @@ sequenceDiagram
     Bot->>DB: persist document + queue job
     Bot-->>You: 📥 queued (#42)
     Worker->>DB: claim job (lease)
-    Worker->>Worker: fetch safely, extract, de-duplicate
-    Worker->>LLM: summarise + classify
-    Worker->>Worker: chunk + embed (BGE-M3)
-    Worker->>DB: chunks, vectors, tags → ready
-    Worker-->>You: ✅ indexed: summary + tags
+    Worker->>Worker: fetch one page safely (X post → its link), extract, de-duplicate
+    Worker->>LLM: one call: title, summary, tags, keywords
+    Worker->>DB: save → ready (searchable at once)
+    Worker-->>You: ✅ Saved #42
 ```
+
+If the page cannot be read (a 403, a login wall, no text), the link is **still saved**, without a summary, and the bot tells you why. A page that does not exist (404), a blocked address or a deleted X post is reported as a failure.
 
 More detail: [ARCHITECTURE.md](ARCHITECTURE.md) · design decisions: [docs/DECISIONS.md](docs/DECISIONS.md).
 
@@ -121,7 +119,7 @@ More detail: [ARCHITECTURE.md](ARCHITECTURE.md) · design decisions: [docs/DECIS
 
 ### What you need
 
-- A Docker host (Linux x86_64/arm64, or Docker Desktop) with **2 vCPU / 4 GB RAM** for the app and **~10 GB** of disk.
+- A Docker host (Linux x86_64/arm64, or Docker Desktop). The app is limited to **1 vCPU / 1 GB RAM** and uses far less; the image is a few hundred MB.
 - A **Telegram bot token** and your **Telegram user id**.
 - An **Anthropic API key**, **your Claude Pro/Max subscription** (see [below](#using-your-claude-subscription-instead-of-an-api-key)), or another LiteLLM-supported provider.
 - *Optional:* an **S3 bucket** for the daily backup.
@@ -155,8 +153,8 @@ The key can only read and write `s3://<bucket>/knowledge-hub/`: see [deploy/s3/i
 ```bash
 git clone https://github.com/security-inside/knowledge-hub.git && cd knowledge-hub
 cp .env.example .env && chmod 600 .env     # fill it in ↓
-docker compose up -d --build               # first build ≈ 10 min (CPU torch + Chromium)
-docker compose logs -f knowledge-hub       # first start downloads BGE-M3 (≈ 2.3 GB)
+docker compose up -d --build               # first build takes a few minutes
+docker compose logs -f knowledge-hub
 ```
 
 **Deploying from another machine.** You can keep the repository and `.env` on your laptop and deploy to the Docker host over SSH. Compose reads `.env` locally, sends the build context (never `.env`) and builds on the server:
@@ -176,7 +174,8 @@ DOCKER_HOST=ssh://root@docker-host docker compose up -d --build   # or: docker -
 | `S3_BUCKET`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | | Daily backup. Leave `S3_BUCKET` empty to disable it |
 | `S3_PREFIX`, `BACKUP_TIME` | | Folder in the bucket (`knowledge-hub`) and time of the daily backup (`03:30`, UTC) |
 | `LLM_CHAT_MODEL`, `LLM_SUMMARIZER_MODEL`, `LLM_CLASSIFIER_MODEL`, `DEEPSEEK_API_KEY` | | Switch models or providers |
-| `KNOWLEDGE_HUB_CPUS`, `KNOWLEDGE_HUB_MEMORY` | | Container limits (`2`, `4g`) |
+| `KNOWLEDGE_HUB_CPUS`, `KNOWLEDGE_HUB_MEMORY` | | Container limits (`1`, `1g`) |
+| `WORKER_CONCURRENCY`, `FOLLOW_POST_LINKS`, `X_FXTWITTER_URL` | | Links processed at once (`3`); read the page an X post links to (`true`); fxtwitter base URL for long X posts (empty disables it) |
 
 When `docker compose ps` shows **`healthy`**, open your bot and send `/start`, then a link, then a question. Finally send `/backup` to check the S3 backup.
 
@@ -186,13 +185,13 @@ When `docker compose ps` shows **`healthy`**, open your bot and send `/start`, t
 
 | You send | What happens |
 |---|---|
-| `https://…` | Saved. You get progress messages, then a summary with tags. |
+| `https://…` | Saved. The status message changes to ✅ Saved, or tells you why it could not be read. |
 | `https://… my note #tag1 #tag2` | Saved with your note; hashtags become tags. |
 | Up to 5 links in one message | Each one is queued separately. |
 | Any question, in Spanish or English | An answer from your saved documents with `[n]` citations, or an honest "nothing relevant". |
 | `/search <words>` | Matching documents, no AI involved. |
 | `/recent` | Latest saved documents and their status. |
-| `/stats` | Documents by status and category, chunks, tags, AI calls and tokens over 30 days. |
+| `/stats` | Documents by status, tags, AI calls and tokens over 30 days. |
 | `/delete <id>` | Deletes a document after you confirm. |
 | `/retry <id>` | Retries a failed document. |
 | `/backup` | Backs up to S3 now. |
@@ -221,7 +220,7 @@ If you pay for Claude Pro or Max you can run the bot on that plan instead of buy
    CLAUDE_CODE_OAUTH_TOKEN=<the token>
    INSTALL_CLAUDE_CODE=true
    LLM_CHAT_MODEL=claude-code/sonnet
-   LLM_SUMMARIZER_MODEL=claude-code/sonnet
+   LLM_SUMMARIZER_MODEL=claude-code/haiku
    LLM_CLASSIFIER_MODEL=claude-code/haiku
    ```
 
@@ -230,7 +229,7 @@ If you pay for Claude Pro or Max you can run the bot on that plan instead of buy
 Good to know:
 
 - **Personal use only.** The token is yours; don't use it to serve other people. Anthropic's consumer terms apply.
-- **It shares your plan's limits** with claude.ai and Claude Code. Saving many links in a row can use up a 5-hour window; when that happens the bot reports `rate_limit` and retries later. Ingestion is the heavy part, so you can keep the classifier on `claude-code/haiku`, or point the summarizer at DeepSeek.
+- **It shares your plan's limits** with claude.ai and Claude Code. Each saved link is one short Haiku call, so this is rarely a problem; when a limit is hit the bot reports `rate_limit` and retries later.
 - **Model names:** `sonnet`, `opus`, `haiku` (the latest of each), or a full id such as `claude-code/claude-sonnet-5-5`.
 - **Each call starts a short Claude Code session with no tools** (no shell, files, web, MCP or settings, one turn, empty directory). Saved pages are untrusted text, so the model can only answer with text. See [ADR-017](docs/DECISIONS.md).
 - An `ANTHROPIC_API_KEY` in `.env` is blanked for those sessions, so they never bill the API by accident; you can still use `anthropic/...` models for other aliases.
@@ -241,8 +240,8 @@ Every night at `BACKUP_TIME` (UTC) the app uploads a single, overwritten copy to
 
 | File | What it is |
 |---|---|
-| `knowledge-hub.dump` | A complete `pg_dump`, vectors included: a restore takes minutes |
-| `knowledge-export.jsonl.gz` | A portable export (URL, title, text, summary, tags, note) that `knowledge-hub import` can rebuild from |
+| `knowledge-hub.dump` | A complete `pg_dump`: a restore takes minutes |
+| `knowledge-export.jsonl.gz` | A portable export (URL, linked URL, title, summary, keywords, tags, note) that `knowledge-hub import` can rebuild from |
 | `manifest.json` | Date, number of documents, sizes |
 
 Two safeguards protect the copy:
@@ -268,7 +267,7 @@ Full procedures, including the portable-export path: [docs/OPERATIONS.md](docs/O
   - Every URL is resolved and **every** address checked; the connection is pinned to the validated IP, which defeats DNS rebinding.
   - Redirects are re-checked at each hop.
   - Size, type and time limits.
-  - Chromium never touches the network: every request it makes goes through the same safe fetcher.
+  - X posts are read through public JSON endpoints, through the same safe fetcher.
 - **Prompt injection:**
   - Saved content is treated as untrusted data, and the model has no tools.
   - Citations are validated, and source links come from the database.
@@ -286,27 +285,27 @@ Threat model and residual risks: [SECURITY.md](SECURITY.md).
 | Symptom | Fix |
 |---|---|
 | `required variable … is missing a value` | Fill in that variable in `.env`. |
-| The container stays `starting` on first run | It is downloading BGE-M3 (≈ 2.3 GB); the health check allows 15 min. |
 | The bot doesn't answer | Check that your id is in `TELEGRAM_ALLOWED_USER_IDS`, and that no other process uses the same bot token. |
 | `❌ … URL blocked by security policy` | The URL points to a private or internal address. This is intentional. |
-| `❌ … no readable content found on the page` | Paywall, a login wall or a script-only page. |
-| "Nothing relevant", but you know it's there | Try `/search`. If it finds it, lower `RAG_MIN_SIMILARITY` slightly ([how to calibrate](docs/OPERATIONS.md#calibrating-the-relevance-threshold)). |
+| `✅ Guardado #n, pero sin resumen…` | The page refused the download or had no text (paywall, login wall). The link is kept and searchable by its URL and your note. |
+| `❌ … the post is not available` | The X post was deleted, is protected or age-restricted. |
+| "Nothing relevant", but you know it's there | Try `/search` with a word from its title or summary, or add a note when you save links. |
 | `❌ Backup failed: …` | Check the S3 variables and that `S3_PREFIX` matches the IAM policy. Then `docker compose logs knowledge-hub \| grep -i backup`. |
 
-Day-to-day operations, model changes, reindexing, secret rotation and sizing: [docs/OPERATIONS.md](docs/OPERATIONS.md).
+Day-to-day operations, model changes, secret rotation and sizing: [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ## 🧪 Development
 
 ```bash
-uv sync                                            # dev environment (fake LLM and embeddings, no keys needed)
-uv run pytest                                      # unit + integration (starts a throwaway pgvector container)
+uv sync                                            # dev environment (fake LLM, no keys needed)
+uv run pytest                                      # unit + integration (starts a throwaway PostgreSQL container)
 uv run ruff check src tests && uv run ruff format --check src tests && uv run mypy src
-KH_LIVE_TESTS=1 ANTHROPIC_API_KEY=… uv run --extra local-embeddings pytest tests/live -m live
+KH_LIVE_TESTS=1 ANTHROPIC_API_KEY=… uv run pytest tests/live -m live
 ```
 
-- **Real dependencies in the integration tests:** PostgreSQL + pgvector, the HTTP stack (behind a fake DNS resolver) and python-telegram-bot update processing.
-- **Fakes:** the LLM, the embeddings and S3 (moto).
-- **Offline mode:** with `LLM_*_MODEL=fake/…` and `EMBEDDINGS_PROVIDER=fake`, the whole system runs without any key.
+- **Real dependencies in the integration tests:** PostgreSQL, the HTTP stack (behind a fake DNS resolver) and python-telegram-bot update processing.
+- **Fakes:** the LLM, the web and X (local HTTP server) and S3 (moto).
+- **Offline mode:** with `LLM_*_MODEL=fake/…`, the whole system runs without any key.
 
 <details>
 <summary><b>Project layout</b></summary>
@@ -317,9 +316,9 @@ src/knowledge_hub/
 ├── backup.py            # daily dump + export to S3
 ├── portable.py          # JSON Lines export / import
 ├── service.py           # application service (the API future clients will use)
-├── ai/                  # LiteLLM client, enrichment prompts, BGE-M3 embeddings
-├── ingestion/           # URL canonicalisation, extraction, chunking, pipeline, browser fallback
-├── retrieval/           # hybrid search, RRF, reranker, RAG answers
+├── ai/                  # LiteLLM client, Claude Code provider, summary prompt
+├── ingestion/           # URL canonicalisation, extraction, X posts, pipeline
+├── retrieval/           # full-text search, query expansion, answers
 ├── queue/               # PostgreSQL job queue and workers
 ├── security/ssrf.py     # SSRF-safe HTTP client with DNS pinning
 ├── telegram/            # PTB adapter, controller, router, HTML formatting

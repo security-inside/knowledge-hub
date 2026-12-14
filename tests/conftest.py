@@ -2,7 +2,7 @@
 
 PostgreSQL tests use ``KH_TEST_DATABASE_URL`` when set; otherwise a throwaway
 ``pgvector/pgvector`` container is started on a random localhost port and removed afterwards.
-No test needs an AI provider key: the ``fake/`` LLM and the fake embedding provider are used.
+No test needs an AI provider key: the ``fake/`` LLM is used.
 """
 
 from __future__ import annotations
@@ -42,6 +42,10 @@ FAKE_DNS: dict[str, list[str]] = {
     "metadata.example.org": ["169.254.169.254"],
     "v6-private.example.org": ["fd00::1"],
     "v6-mapped.example.org": ["::ffff:127.0.0.1"],
+    "x.com": [PUBLIC_IP],
+    "cdn.syndication.twimg.com": [PUBLIC_IP],
+    "api.fxtwitter.com": [PUBLIC_IP],
+    "github.com": [PUBLIC_IP],
 }
 
 
@@ -54,10 +58,9 @@ def make_settings(**overrides: Any) -> Settings:
         "llm_summarizer_model": "fake/summarizer",
         "llm_classifier_model": "fake/classifier",
         "llm_max_retries": 1,
-        "embeddings_provider": "fake",
-        "browser_enabled": False,
-        "min_content_chars": 200,
-        "rag_min_similarity": 0.10,
+        # The local test server speaks plain HTTP.
+        "x_syndication_url": "http://cdn.syndication.twimg.com/tweet-result",
+        "x_fxtwitter_url": "http://api.fxtwitter.com",
         "job_backoff_base_seconds": 1,
         "job_poll_interval_seconds": 0.1,
         "shutdown_grace_seconds": 2.0,
@@ -258,7 +261,7 @@ def migrated_url(database_url: str) -> str:
     return database_url
 
 
-TABLES = ["llm_usage", "document_tags", "tags", "document_chunks", "ingestion_jobs", "documents", "embedding_models"]
+TABLES = ["llm_usage", "document_tags", "tags", "ingestion_jobs", "documents"]
 
 
 @pytest.fixture

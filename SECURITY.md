@@ -8,7 +8,7 @@ This file describes the threat model, the controls in place and how each was ver
 |---|---|
 | Your knowledge base (personal notes, reading history) | Read or changed by strangers who find the bot |
 | Secrets (Telegram token, AI keys, DB passwords) | Leaked through logs, error messages, images, git or the app container |
-| Your home network and host (router admin pages, NAS, Docker API, cloud metadata) | Reached through the URL fetcher (SSRF) or the headless browser |
+| Your home network and host (router admin pages, NAS, Docker API, cloud metadata) | Reached through the URL fetcher (SSRF) |
 | LLM behaviour | Saved pages carrying prompt injection that changes answers, invents sources or exfiltrates other documents |
 | Availability | Huge downloads, endless redirects, slow servers, job storms |
 
@@ -28,7 +28,7 @@ Things outside the trust boundary: every fetched page or PDF, all Telegram input
 
 ### Outbound fetching: SSRF
 
-Every URL goes through `security/ssrf.py`, and the headless browser has no network access of its own.
+Every URL goes through `security/ssrf.py`, the X endpoints included. Nothing else in the app downloads from the Internet.
 
 1. **Syntax checks before DNS.**
    - Only `http` and `https` with ports 80 and 443 (`FETCH_ALLOWED_PORTS`).
@@ -39,14 +39,11 @@ Every URL goes through `security/ssrf.py`, and the headless browser has no netwo
 3. **Redirects** are followed manually, at most 5, and every hop is validated again. Proxy environment variables are ignored (`trust_env=False`).
 4. **Limits.**
    - 10 s to connect, 20 s to read and 45 s in total.
-   - At most 15 MiB, enforced on both `Content-Length` and the streamed body.
-   - Content types limited to HTML, XHTML, plain text, Markdown, XML and PDF.
-5. **Headless browser (Playwright fallback).**
-   - Chromium never opens a socket. Every request it makes is intercepted with `context.route` and fetched through the same safe client, then fulfilled from memory.
-   - Images, media, fonts, WebSockets and event streams are aborted. Service workers are blocked and downloads disabled.
-   - There is a request limit, a byte limit and a timeout.
+   - At most 5 MiB, enforced on both `Content-Length` and the streamed body.
+   - Content types limited to HTML, XHTML, plain text, Markdown, XML and PDF (and JSON, only for the X endpoints).
+5. **One level only.** The app reads the URL you sent, and for an X post, at most the first page the post links to. That page goes through the same checks.
 
-*Verified by:* unit tests that use a loopback test server plus fake DNS. They cover private and mixed DNS answers, rebinding, redirects to private addresses, size and type limits, and browser interception. The live smoke test blocks `localtest.me` and `169.254.169.254.nip.io` with real DNS. In the Docker verification run, real URLs were fetched and blocked hosts were refused at fetch time.
+*Verified by:* unit tests that use a loopback test server plus fake DNS. They cover private and mixed DNS answers, rebinding, redirects to private addresses, size and type limits. The live smoke test blocks `localtest.me` and `169.254.169.254.nip.io` with real DNS. In the Docker verification run, real URLs were fetched and blocked hosts were refused at fetch time.
 
 ### The LLM and prompt injection
 
@@ -54,8 +51,8 @@ Every URL goes through `security/ssrf.py`, and the headless browser has no netwo
 - The model has **no tools** and no write access. Retrieval is read-only, and only from your own knowledge base.
 - With `claude-code/` models (your Claude subscription), each call is a Claude Code session started with every tool disabled (`--tools=`), `dontAsk` permissions, no MCP servers, no settings or hooks, one turn and an empty working directory. The arguments it is started with are checked by a test.
 - Citations are validated: any `[n]` that does not match a real source is removed. Source links come from the database, never from model output.
-- When retrieval finds nothing above `RAG_MIN_SIMILARITY`, **no LLM call is made**, so the model cannot make up an answer from general knowledge.
-- Classifier output is parsed defensively: categories come from a fixed list and tags are normalised and limited in number.
+- When the search finds nothing, **no answer is generated**, so the model cannot make up an answer from general knowledge.
+- The summarizer's JSON is parsed defensively: lengths are capped and tags are normalised and limited in number.
 
 *Residual risk:* a saved page can still bias summaries or answers that use that page. Only what you yourself saved can do this, and it is mitigated, not eliminated.
 
@@ -87,20 +84,20 @@ Every URL goes through `security/ssrf.py`, and the headless browser has no netwo
 
 ### Container hardening (`knowledge-hub`)
 
-- Read-only root filesystem; `/tmp` is a 512 MB tmpfs, and the model cache is the only writable volume.
+- Read-only root filesystem; `/tmp` is a 256 MB tmpfs, and there is no writable volume.
 - `cap_drop: [ALL]`, `no-new-privileges`, non-root uid 10001.
-- `init: true` reaps Chromium processes. Limits on PIDs, memory and CPU.
+- `init: true` reaps Claude Code subprocesses. Limits on PIDs, memory and CPU.
 - Base images are pinned by digest and dependencies are locked (`uv.lock`).
 
 ### Supply chain
 
-- `uv run pip-audit` with and without the `local-embeddings` extra: **no known vulnerabilities** (2026-12-12).
-- Model weights: BGE-M3 is downloaded from Hugging Face on first start. Pin `EMBEDDINGS_REVISION` to a commit hash to make it immutable. The hash in use is recorded in `embedding_models.version`.
+- `pip-audit` over the locked dependencies, extras included: **no known vulnerabilities** (2026-12-14).
+- No model weights are downloaded: the image has no torch, no embedding model and no browser.
 
 ## Residual risks and known limitations
 
-1. **Chromium runs without its own sandbox.** Playwright passes `--no-sandbox` because the container has no user namespaces or `SYS_ADMIN`. The browser only renders pages you chose to save, cannot reach the network directly, and runs non-root, read-only and capability-less. A Chromium remote code execution would still reach the app container and its secrets. You can set `BROWSER_ENABLED=false` to remove this surface; pages that need JavaScript will then fail to extract.
-2. **Data sent to the AI provider.** Summaries, classification and answers send document text and your questions to the configured provider, which is Anthropic by default. Don't save content you would not share with that provider. With a local LiteLLM-compatible model you can avoid this.
+1. **X posts go through third parties.** Post ids are sent to X's public embed endpoint and, for long posts or when it fails, to fxtwitter (`api.fxtwitter.com`), a free open-source service outside your control. They learn which public posts you save, nothing else. Set `X_FXTWITTER_URL=` to stop using fxtwitter; long posts are then kept truncated.
+2. **Data sent to the AI provider.** Summaries (at most 6,000 characters of each page), search-term expansion and answers send document text and your questions to the configured provider, which is Anthropic by default. Don't save content you would not share with that provider. With a local LiteLLM-compatible model you can avoid this.
 3. **Backups.**
    - The S3 copy uses S3's default server-side encryption and a private bucket (public access blocked), but no client-side encryption. That was a deliberate choice: the content is not sensitive.
    - There is a single copy, overwritten daily. A bad run cannot replace a good backup with a failed dump, nor with a much smaller knowledge base: that is the shrink safeguard. An attacker holding the S3 key could still delete it. The fallback is the Telegram history (forward the URLs again).

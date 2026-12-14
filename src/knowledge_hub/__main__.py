@@ -98,21 +98,6 @@ def cmd_check_providers(args: argparse.Namespace) -> int:
     return 0 if not problems else 1
 
 
-def cmd_reindex(args: argparse.Namespace) -> int:
-    from knowledge_hub.app import App
-    from knowledge_hub.reindex import reindex
-
-    async def main() -> int:
-        app = await App.create(get_settings())
-        try:
-            return await reindex(app.db, app.embedder, app.embedding_model_id, batch_size=args.batch_size)
-        finally:
-            await app.close()
-
-    print(f"re-embedded {asyncio.run(main())} chunks")
-    return 0
-
-
 def cmd_ingest(args: argparse.Namespace) -> int:
     """Submit and process URLs without Telegram (useful for testing and bulk import)."""
     from knowledge_hub.app import App
@@ -196,7 +181,7 @@ def cmd_export(args: argparse.Namespace) -> int:
 
 
 def cmd_import(args: argparse.Namespace) -> int:
-    """Import a portable export: ready documents are re-indexed locally, the rest are re-queued."""
+    """Import a portable export: ready documents are restored as they are, the rest are re-queued."""
     from knowledge_hub.app import App
     from knowledge_hub.portable import ImportFormatError, import_documents, open_text, read_export
 
@@ -205,14 +190,7 @@ def cmd_import(args: argparse.Namespace) -> int:
         try:
             source = open_text(args.file, "rt")
             try:
-                report = await import_documents(
-                    app.db,
-                    app.embedder,
-                    app.embedding_model_id,
-                    app.settings,
-                    read_export(source),
-                    dry_run=args.dry_run,
-                )
+                report = await import_documents(app.db, app.settings, read_export(source), dry_run=args.dry_run)
             finally:
                 if args.file != "-":
                     source.close()
@@ -303,10 +281,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--live", action="store_true", help="also make a minimal real call per model alias")
     p.set_defaults(func=cmd_check_providers)
 
-    p = sub.add_parser("reindex", help="re-embed chunks with the configured embedding model")
-    p.add_argument("--batch-size", type=int, default=32)
-    p.set_defaults(func=cmd_reindex)
-
     p = sub.add_parser("ingest", help="submit URLs without Telegram")
     p.add_argument("urls", nargs="+")
     p.add_argument("--note")
@@ -317,11 +291,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("question", nargs="+")
     p.set_defaults(func=cmd_ask)
 
-    p = sub.add_parser("export", help="write the portable export (JSON Lines, no embeddings)")
+    p = sub.add_parser("export", help="write the portable export (JSON Lines)")
     p.add_argument("output", nargs="?", default="-", help="file path ('.gz' compresses) or '-' for stdout")
     p.set_defaults(func=cmd_export)
 
-    p = sub.add_parser("import", help="import a portable export (re-embeds locally; no network, no LLM)")
+    p = sub.add_parser("import", help="import a portable export (no network, no LLM)")
     p.add_argument("file", help="export file ('.gz' supported) or '-' for stdin")
     p.add_argument("--dry-run", action="store_true", help="report what would happen without writing")
     p.set_defaults(func=cmd_import)

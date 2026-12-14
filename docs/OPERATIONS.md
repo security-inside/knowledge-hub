@@ -22,7 +22,7 @@ Log lines carry `job_id`, `document_id`, `update_id` and `component`. Secrets ar
 
 ### How the health check works
 
-There is no HTTP server. The app touches `/tmp/knowledge-hub.heartbeat` every few seconds while the bot polls and the workers run. `knowledge-hub healthcheck` fails when the file is older than `HEARTBEAT_MAX_AGE_SECONDS` (90 s by default) or PostgreSQL does not answer. The first start can take up to 15 minutes, which is how long the health check's start period allows, because the embedding model is downloaded then.
+There is no HTTP server. The app touches `/tmp/knowledge-hub.heartbeat` every few seconds while the bot polls and the workers run. `knowledge-hub healthcheck` fails when the file is older than `HEARTBEAT_MAX_AGE_SECONDS` (90 s by default) or PostgreSQL does not answer. The health check's start period is 2 minutes.
 
 ## Upgrading the application
 
@@ -42,8 +42,8 @@ Every day at `BACKUP_TIME` (UTC, default 03:30), the app uploads to `s3://$S3_BU
 
 | Object | What it is | Used for |
 |---|---|---|
-| `knowledge-hub.dump` | `pg_dump` of the whole database (custom format, compressed) | Complete restore in minutes, vectors included |
-| `knowledge-export.jsonl.gz` | Portable export: URL, title, text, summary, tags and note per document, no vectors | Rebuilding with `knowledge-hub import` if the dump is unusable |
+| `knowledge-hub.dump` | `pg_dump` of the whole database (custom format, compressed) | Complete restore in minutes |
+| `knowledge-export.jsonl.gz` | Portable export: URL, linked URL, title, text, summary, keywords, tags and note per document | Rebuilding with `knowledge-hub import` if the dump is unusable |
 | `manifest.json` | Date, document count, sizes | Checking at a glance; the shrink safeguard below |
 
 - **One copy only.** Each run replaces the previous one. The data is not sensitive, and the knowledge base could be rebuilt from the Telegram history, so there is no history or encryption beyond S3's default.
@@ -79,7 +79,7 @@ scripts/backup.sh                                              # an extra local 
 1. Verifies the dump with a full test restore into a scratch database. If that fails, nothing is touched.
 2. Stops the app.
 3. Takes a **safety backup** of the current state into `backups/pre-restore/`.
-4. Recreates the database, creating the `vector` extension as superuser.
+4. Recreates the database, creating the `vector` extension as superuser (the first migration still expects it).
 5. Restores every object as the app role.
 6. Starts the app, which applies any newer migrations.
 
@@ -95,7 +95,7 @@ docker compose run --rm -v "$PWD/backups:/import:ro" knowledge-hub \
     knowledge-hub import /import/export.jsonl.gz --dry-run      # see what it would do, then without --dry-run
 ```
 
-- Ready documents are re-created from their stored text. They are re-embedded locally, with no network or LLM calls, at about 2–3 s per chunk on CPU.
+- Ready documents are re-created as they were, summary and keywords included, with no network or LLM calls.
 - Documents that were pending or failed are queued again.
 - Import is idempotent: existing URLs are skipped.
 
@@ -110,8 +110,8 @@ Every LLM call goes through three logical aliases. Each maps to a LiteLLM model 
 | Alias | Variable | Used for | Default |
 |---|---|---|---|
 | `knowledge-chat` | `LLM_CHAT_MODEL` | Answers to questions | `anthropic/claude-sonnet-5-5` |
-| `knowledge-summarizer` | `LLM_SUMMARIZER_MODEL` | Document summaries | `anthropic/claude-sonnet-5-5` |
-| `knowledge-classifier` | `LLM_CLASSIFIER_MODEL` | Category, tags, language | `anthropic/claude-haiku-5-5` |
+| `knowledge-summarizer` | `LLM_SUMMARIZER_MODEL` | One call per saved link: title, summary, tags, keywords | `anthropic/claude-haiku-5-5` |
+| `knowledge-classifier` | `LLM_CLASSIFIER_MODEL` | Turning a question into search terms | `anthropic/claude-haiku-5-5` |
 
 To switch, e.g. to DeepSeek:
 
@@ -133,45 +133,22 @@ kh check-providers --live                      # one tiny real call per alias
 - Token usage and estimated cost for each call are stored in `llm_usage`. `/stats` shows the 30-day totals.
 - Existing summaries are not regenerated after a model change. Only new documents use the new model.
 
-## Changing the embedding model
+## Search and X posts
 
-Vectors are tied to the model that produced them. Every chunk records `embedding_model_id`, and vector search only uses chunks from the **active** model. Chunks from an older model still match full-text search but not vector search until they are re-embedded.
+- **Search** is PostgreSQL full-text over each link's title, summary, keywords and your note, with simple, English and Spanish stemming. A question is first turned into search terms in both languages by `knowledge-classifier`; `/search` skips that step. Each search logs the query and the number of hits:
 
-**A model with 1024 dimensions** (other BGE-M3 revisions, or another 1024-dimension model supported by sentence-transformers):
+  ```bash
+  docker compose logs knowledge-hub | grep '"search"' | tail -20
+  ```
 
-```bash
-# .env: EMBEDDINGS_MODEL=... and/or EMBEDDINGS_REVISION=<commit hash>
-docker compose up -d knowledge-hub   # registers and activates the new model; logs a warning with the number of stale chunks
-kh reindex                           # re-embeds every chunk not produced by the active model (resumable; safe to re-run)
-```
-
-On CPU, reindexing takes about as long as the original ingestion did, roughly 2–3 s per chunk with 2 vCPU. `/stats` shows the chunk count.
-
-**A model with a different dimension:** the app refuses to start with a clear error, because the column is `vector(1024)`. Doing this needs a migration that changes the column type and rebuilds the HNSW index, followed by `kh reindex`. Take a backup first.
-
-Set `EMBEDDINGS_REVISION` to make the model immutable. Otherwise the latest snapshot is used, and its commit hash is recorded in `embedding_models.version`.
-
-## Calibrating the relevance threshold
-
-`RAG_MIN_SIMILARITY` (default `0.48`) is the minimum cosine similarity a chunk needs for vector search to treat it as relevant. Full-text matches always count. If no chunk passes, the bot answers that nothing relevant is saved, without calling the LLM.
-
-The default was measured on BGE-M3. Unrelated questions such as *recipes* against a technical corpus scored ≈0.40–0.45; relevant ones, including cross-lingual ES↔EN, scored 0.50–0.66. Each retrieval logs the best raw score, so you can check against your own data:
-
-```bash
-docker compose logs knowledge-hub | grep '"retrieval"' | tail -20
-# … "vector_hits": 0, "fts_hits": 0, "results": 0, "best_similarity": 0.452, "min_similarity": 0.48 …
-```
-
-- When questions you *know* are covered get "nothing relevant" with `best_similarity` just under the threshold, lower it by about 0.02.
-- When unrelated questions get answers that build on weak sources, raise it.
-- Change it in `.env`, then run `docker compose up -d knowledge-hub`.
-
-`RERANKER=bge` adds a cross-encoder (`BAAI/bge-reranker-v2-m3`, about 2.2 GB, downloaded on first use). It improves ordering at the cost of roughly 1–3 s per question on CPU.
+- When a link you know is saved is not found, add words to its note (resend the URL with a note: the note is updated) or search with a word from its summary.
+- **X posts** are read without an account, through X's public embed endpoint. Long posts only come back truncated there, so the app asks fxtwitter (`X_FXTWITTER_URL`, a free third-party service) for their full text. Set `X_FXTWITTER_URL=` to never contact it. Threads, protected accounts and X Articles cannot be read; a deleted post fails with "the post is not available".
+- `FOLLOW_POST_LINKS=false` stops the app from reading the page an X post links to.
 
 ## Failed documents and the queue
 
 - Transient failures (timeouts, 5xx responses, provider rate limits) retry automatically with exponential backoff and jitter, up to `JOB_MAX_ATTEMPTS` (4). You get a Telegram message when a job is retried and when it fails for good.
-- Permanent failures (blocked destination, unsupported content, no readable text) fail immediately.
+- Permanent failures (blocked destination, 404, an X post that is not available) fail immediately. A page that refuses the download or has no readable text is saved without a summary instead.
 - `/retry <id>` queues a failed document again. Sending the same URL again does the same thing.
 - A crash or `SIGKILL` leaves the job `running` with an expired lease. After `JOB_LEASE_SECONDS` (300) another worker reclaims it. A job whose lease expires after its final attempt is marked failed.
 - Inspect the queue directly:
@@ -193,11 +170,11 @@ docker compose logs knowledge-hub | grep '"retrieval"' | tail -20
 
 ## Sizing and scaling
 
-- `KNOWLEDGE_HUB_CPUS` / `KNOWLEDGE_HUB_MEMORY` set the container limits. Torch uses as many threads as the CPU quota allows.
-- `WORKER_CONCURRENCY=2` overlaps network and LLM waits. Embedding is serialised, so raising concurrency does not speed up embedding.
+- `KNOWLEDGE_HUB_CPUS` / `KNOWLEDGE_HUB_MEMORY` set the container limits (`1`, `1g`). The app spends its time waiting on the network and the LLM, so it needs very little.
+- `WORKER_CONCURRENCY=3` links are processed at the same time.
 - For more throughput, run an additional workers-only container with `knowledge-hub run --no-bot`. The queue is safe for several consumers (`FOR UPDATE SKIP LOCKED` with fencing tokens). Only one process may poll Telegram.
-- PostgreSQL: about 4 KB of vector plus the chunk text per chunk. 10,000 documents ≈ 300,000 chunks ≈ 2–3 GB including indexes.
+- PostgreSQL: a few KB per link (summary, keywords, the extracted text and the search index). 10,000 links fit in well under 1 GB.
 
 ## Running without keys (offline mode)
 
-Set `LLM_CHAT_MODEL=fake/chat`, `LLM_SUMMARIZER_MODEL=fake/summarizer`, `LLM_CLASSIFIER_MODEL=fake/classifier` and `EMBEDDINGS_PROVIDER=fake`. The whole pipeline then runs offline with deterministic stand-ins. This is useful for testing a deployment before adding keys. Don't mix fake embeddings with real data: they are registered as a separate model, and their chunks would need a `reindex`.
+Set `LLM_CHAT_MODEL=fake/chat`, `LLM_SUMMARIZER_MODEL=fake/summarizer`, `LLM_CLASSIFIER_MODEL=fake/classifier`. The whole pipeline then runs offline with deterministic stand-ins. This is useful for testing a deployment before adding keys.

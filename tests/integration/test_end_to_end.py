@@ -1,18 +1,19 @@
-"""End-to-end: Telegram controller → queue → pipeline → PostgreSQL → hybrid retrieval → answer.
+"""End-to-end: Telegram controller → queue → pipeline → PostgreSQL → search → answer.
 
-Uses real PostgreSQL + pgvector, real HTTP through the SSRF-safe client (local server behind a
-fake resolver), and the offline fake LLM / embedding providers (no API keys).
+Uses real PostgreSQL, real HTTP through the SSRF-safe client (local server behind a fake
+resolver), and the offline fake LLM (no API keys).
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 
 import pytest
 from sqlalchemy import func, select, text
 
-from knowledge_hub.db.models import Document, DocumentChunk, DocumentTag, IngestionJob, LlmUsage
+from knowledge_hub.db.models import Document, DocumentTag, IngestionJob, LlmUsage
 from knowledge_hub.ingestion.pipeline import PipelineOutcome
 from knowledge_hub.queue.worker import Worker
 from knowledge_hub.telegram.controller import BotController
@@ -118,19 +119,16 @@ async def test_url_message_is_acknowledged_persisted_and_indexed(app: Any, web: 
     assert await drain(app) == 1
     async with app.db.session() as session:
         doc = (await session.execute(select(Document))).scalar_one()
-        chunks = (await session.execute(select(DocumentChunk).order_by(DocumentChunk.chunk_index))).scalars().all()
         tags = (await session.execute(select(DocumentTag))).scalars().all()
         usage = (await session.execute(select(LlmUsage.purpose))).scalars().all()
-    # 4-6: extracted, summarised, classified, embedded
+    # 4-6: read, summarised with keywords in ONE AI call, stored
     assert doc.status == "ready" and doc.title == "Building autonomous AI agents"
-    assert "LangGraph" in (doc.content or "") and doc.summary and doc.ai_metadata["categories"]
-    assert doc.source_metadata["http_status"] == 200 and doc.source_metadata["extractor"] == "trafilatura"
-    assert doc.ai_metadata["generated_by"]["summary"] == "fake/summarizer"
+    assert "LangGraph" in (doc.content or "") and doc.summary and doc.keywords
+    assert doc.source_metadata["extractor"] == "trafilatura" and doc.link_url is None
+    assert doc.ai_metadata["generated_by"] == "fake/summarizer"
     assert doc.user_note == "must read #agents" and doc.author == "Test Author" and doc.published_at is not None
-    assert chunks[0].kind == "overview" and all(c.kind == "content" for c in chunks[1:]) and len(chunks) >= 2
-    assert all(c.embedding is not None and c.embedding_model_id == app.embedding_model_id for c in chunks)
     assert {t.origin for t in tags} == {"ai", "user"}
-    assert sorted(usage) == ["classify", "summarize"]
+    assert usage == ["summarize"]
     assert notifier.started == [doc.id] and notifier.finished[0]["status"] == "ready"
 
 
@@ -163,13 +161,17 @@ async def test_irrelevant_question_says_not_found_without_calling_llm(
     await app.service.submit_url("http://news.example.org/aws", note=None, submitted_by=1, notify={})
     await drain(app)
 
-    async def must_not_call(**kwargs: Any) -> Any:
-        raise AssertionError("LLM must not be called when nothing relevant was retrieved")
+    calls: list[str] = []
+    complete = app.llm.complete
 
-    monkeypatch.setattr(app.llm, "complete", must_not_call)
-    monkeypatch.setattr(app.settings, "rag_min_similarity", 0.5)
+    async def recording(**kwargs: Any) -> Any:
+        calls.append(kwargs["purpose"])
+        return await complete(**kwargs)
+
+    monkeypatch.setattr(app.llm, "complete", recording)
     answer = await app.service.ask("zzzz qqqq xxyyzz")
-    assert answer.found is False and answer.sources == []
+    # The question is turned into search terms, but nothing matched: no answer is generated.
+    assert answer.found is False and answer.sources == [] and calls == ["search_terms"]
 
 
 async def test_duplicate_urls_and_canonical_duplicates(app: Any, web: WebServer) -> None:
@@ -340,7 +342,8 @@ async def test_lost_lease_prevents_overwriting(app: Any, web: WebServer) -> None
 
     with pytest.raises(LostLeaseError):
         await app.pipeline.process(job)
-    assert await count(app, DocumentChunk) == 0
+    async with app.db.session() as session:
+        assert (await session.execute(select(Document.summary))).scalar_one() is None
 
 
 # --- commands -------------------------------------------------------------------------------
@@ -362,7 +365,7 @@ async def test_commands(app: Any, web: WebServer) -> None:
     await controller.handle_message(chat, user_id=1001, text="/help")
     assert "/search" in chat.last()
     await controller.handle_message(chat, user_id=1001, text="/stats")
-    assert "Documents: <b>2</b>" in chat.last() and "Chunks" in chat.last()
+    assert "Documents: <b>2</b>" in chat.last() and "Tags" in chat.last()
     await controller.handle_message(chat, user_id=1001, text="/recent")
     assert "AWS security best practices" in chat.last() and "Building autonomous AI agents" in chat.last()
     await controller.handle_message(chat, user_id=1001, text="/search GuardDuty")
@@ -396,3 +399,105 @@ async def test_spanish_user_gets_spanish_messages(app: Any, web: WebServer) -> N
     await drain(app)
     await controller.handle_message(chat, user_id=1001, text="¿Qué he guardado sobre DSPM?")
     assert "Fuentes" in chat.last() and "http://news.example.org/dspm" in chat.last()
+
+
+# --- simple link index: X posts, second level, unreadable pages ------------------------------
+
+
+def x_post(text: str, urls: list[str], *, long_post: bool = False) -> str:
+    entities = [{"url": f"https://t.co/s{i}", "expanded_url": u} for i, u in enumerate(urls)]
+    shown = text + "".join(f" https://t.co/s{i}" for i in range(len(urls)))
+    data: dict[str, Any] = {
+        "__typename": "Tweet",
+        "text": shown,
+        "entities": {"urls": entities},
+        "user": {"screen_name": "someone", "name": "Some One"},
+        "created_at": "2026-12-12T10:00:00.000Z",
+    }
+    if long_post:
+        data["note_tweet"] = {"id": "abc"}
+    return json.dumps(data)
+
+
+async def test_x_post_with_a_link_summarises_the_linked_page(app: Any, web: WebServer) -> None:
+    web.add(
+        "/tweet-result",
+        x_post("Two recommendations: this guide is great", ["http://github.com/owner/agent-shell"]),
+        content_type="application/json",
+    )
+    web.add(
+        "/owner/agent-shell",
+        article_html("agent-shell: a GPU terminal for AI agents", ["A fast terminal written in Rust for agents. " * 5]),
+    )
+    chat = FakeChat()
+    notifier = RecordingNotifier()
+    app.worker.notifier = notifier
+    await BotController(app.settings, app.service).handle_message(
+        chat, user_id=1001, text="https://x.com/someone/status/2131942532166672629?s=52"
+    )
+    await drain(app)
+    async with app.db.session() as session:
+        doc = (await session.execute(select(Document))).scalar_one()
+    assert doc.status == "ready" and doc.link_url == "http://github.com/owner/agent-shell"
+    assert doc.title == "agent-shell: a GPU terminal for AI agents" and doc.author == "@someone"
+    assert "Two recommendations" in (doc.content or "") and "Rust" in (doc.content or "")
+    assert web.requests[0].startswith("/tweet-result?id=2131942532166672629")
+    assert notifier.finished[0]["status"] == "ready"
+
+    # the answer links to the destination, which is what was saved
+    answer = await app.service.ask("terminal for agents written in Rust")
+    assert answer.found and answer.sources[0].url == "http://github.com/owner/agent-shell"
+
+
+async def test_long_x_post_is_completed_with_fxtwitter(app: Any, web: WebServer) -> None:
+    web.add("/tweet-result", x_post("Ponytail v5 is out", [], long_post=True), content_type="application/json")
+    full = "Ponytail v5 is out. It makes your AI write less code: 53% fewer lines in 39 real tasks."
+    web.add("/status/2131745257251545472", json.dumps({"tweet": {"text": full}}), content_type="application/json")
+    await app.service.submit_url(
+        "https://x.com/nikolai/status/2131745257251545472", note=None, submitted_by=1, notify={}
+    )
+    await drain(app)
+    async with app.db.session() as session:
+        doc = (await session.execute(select(Document))).scalar_one()
+    assert doc.status == "ready" and "53% fewer lines" in (doc.content or "")
+    assert doc.source_metadata["x_post"]["source"] == "x-syndication+fxtwitter"
+
+
+async def test_unavailable_x_post_fails(app: Any, web: WebServer) -> None:
+    await app.service.submit_url("https://x.com/gone/status/123456789", note=None, submitted_by=1, notify={})
+    await drain(app)
+    async with app.db.session() as session:
+        doc = (await session.execute(select(Document))).scalar_one()
+    assert doc.status == "failed" and "not available" in (doc.error_message or "")
+
+
+async def test_unreadable_page_is_kept_without_summary(app: Any, web: WebServer) -> None:
+    web.add("/members-only", "login required", status=403, content_type="text/plain")
+    notifier = RecordingNotifier()
+    app.worker.notifier = notifier
+    await app.service.submit_url(
+        "http://news.example.org/members-only", note="pricing #saas", submitted_by=1, notify={}
+    )
+    await drain(app)
+    async with app.db.session() as session:
+        doc = (await session.execute(select(Document))).scalar_one()
+    assert doc.status == "ready" and doc.summary is None and "saas" in (doc.keywords or "")
+    outcome: PipelineOutcome = notifier.finished[0]["outcome"]
+    assert outcome.warning and "HTTP 403" in outcome.warning
+    hits = await app.service.search("saas")
+    assert hits and hits[0].document_id == doc.id
+
+
+async def test_javascript_page_uses_link_preview_tags(app: Any, web: WebServer) -> None:
+    web.add(
+        "/app",
+        '<html><head><meta property="og:title" content="Kanban for agents">'
+        '<meta property="og:description" content="Plan and track autonomous agent work."></head>'
+        '<body><div id="root"></div><script>render()</script></body></html>',
+    )
+    await app.service.submit_url("http://news.example.org/app", note=None, submitted_by=1, notify={})
+    await drain(app)
+    async with app.db.session() as session:
+        doc = (await session.execute(select(Document))).scalar_one()
+    assert doc.status == "ready" and doc.title == "Kanban for agents"
+    assert doc.source_metadata["extractor"] == "meta-tags"

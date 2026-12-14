@@ -6,7 +6,6 @@ import json
 import logging
 
 import pytest
-from pydantic import ValidationError
 
 from knowledge_hub.config import Settings
 from knowledge_hub.logging_setup import JsonFormatter, _RedactingFilter, log_context, redact
@@ -38,11 +37,6 @@ def test_database_url_driver_is_normalised(url: str) -> None:
 def test_database_url_requires_password_or_url() -> None:
     with pytest.raises(ValueError, match="POSTGRES_PASSWORD"):
         _settings().sqlalchemy_url()
-
-
-def test_invalid_chunking_is_rejected() -> None:
-    with pytest.raises(ValidationError):
-        _settings(chunk_target_tokens=100, chunk_overlap_tokens=100)
 
 
 def test_model_aliases() -> None:

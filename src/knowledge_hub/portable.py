@@ -6,11 +6,10 @@ application. One JSON object per line:
     {"format": "knowledge-hub-export", "version": 1, "exported_at": "...", "documents": N}   <- header
     {"original_url": ..., "title": ..., "content": ..., "summary": ..., "tags": [...], ...}  <- per document
 
-Embeddings are NOT exported (they are ~80 % of a database dump and are regenerated on import).
 Duplicates are not exported (their notes were already merged into the original document).
 
-Import re-creates ready documents from their stored text (no network, no LLM; only embedding)
-and re-queues documents that had no content yet (pending / failed) so the worker fetches them.
+Import restores ready documents as they are (no network, no LLM) and re-queues documents that
+had no summary yet (pending / failed) so the worker reads them again.
 """
 
 from __future__ import annotations
@@ -27,13 +26,11 @@ from typing import IO, Any, cast
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from knowledge_hub.ai.embeddings import EmbeddingProvider
 from knowledge_hub.ai.enrichment import normalize_tag
 from knowledge_hub.config import Settings
 from knowledge_hub.db import repository as repo
 from knowledge_hub.db.models import Document, DocumentTag, Tag
 from knowledge_hub.db.session import Database
-from knowledge_hub.ingestion.pipeline import build_chunk_rows
 from knowledge_hub.ingestion.urls import canonicalize_url
 
 log = logging.getLogger(__name__)
@@ -54,6 +51,8 @@ _DOCUMENT_FIELDS = (
     "content",
     "content_hash",
     "summary",
+    "link_url",
+    "keywords",
     "source_metadata",
     "ai_metadata",
     "user_note",
@@ -167,8 +166,6 @@ def _parse_datetime(value: Any) -> datetime | None:
 
 async def import_documents(
     db: Database,
-    embedder: EmbeddingProvider,
-    embedding_model_id: int,
     settings: Settings,
     records: Iterable[dict[str, Any]],
     *,
@@ -184,8 +181,7 @@ async def import_documents(
                 if await repo.find_by_url(session, canonical) is not None:
                     report.skipped_existing += 1
                     continue
-            content = record.get("content")
-            if record.get("status") != "ready" or not content:
+            if record.get("status") != "ready":
                 if not dry_run:
                     async with db.transaction() as session:
                         await repo.submit_url(
@@ -202,7 +198,7 @@ async def import_documents(
             if dry_run:
                 report.restored += 1
                 continue
-            await _restore_ready(db, embedder, embedding_model_id, settings, record, canonical)
+            await _restore_ready(db, record, canonical)
             report.restored += 1
         except Exception as exc:  # noqa: BLE001 - one bad record must not stop the import
             report.errors.append(f"{url}: {type(exc).__name__}: {exc}"[:500])
@@ -210,29 +206,10 @@ async def import_documents(
     return report
 
 
-async def _restore_ready(
-    db: Database,
-    embedder: EmbeddingProvider,
-    embedding_model_id: int,
-    settings: Settings,
-    record: dict[str, Any],
-    canonical: str,
-) -> None:
+async def _restore_ready(db: Database, record: dict[str, Any], canonical: str) -> None:
     tags = [t for t in record.get("tags") or [] if isinstance(t, dict) and isinstance(t.get("name"), str)]
     raw_ai = record.get("ai_metadata")
     ai_metadata: dict[str, Any] = raw_ai if isinstance(raw_ai, dict) else {}
-    title = record.get("title") or record["original_url"]
-    rows = await build_chunk_rows(
-        settings,
-        embedder,
-        embedding_model_id,
-        title=title,
-        text=record["content"],
-        summary=record.get("summary"),
-        main_subject=ai_metadata.get("main_subject"),
-        tags=[t["name"] for t in tags],
-        note=record.get("user_note"),
-    )
     values: dict[str, Any] = {
         name: record.get(name)
         for name in _DOCUMENT_FIELDS
@@ -255,7 +232,6 @@ async def _restore_ready(
         ).scalar()
         if doc_id is None:  # inserted concurrently: treat as existing
             return
-        await repo.replace_chunks(session, doc_id, rows)
         await repo.set_tags(
             session,
             doc_id,

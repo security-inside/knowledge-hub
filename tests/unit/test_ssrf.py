@@ -278,15 +278,6 @@ async def test_proxy_environment_is_ignored(web: WebServer, monkeypatch: pytest.
     await client.aclose()
 
 
-async def test_raw_requests_are_validated(web: WebServer) -> None:
-    client, _ = make_client(web)
-    with pytest.raises(BlockedDestinationError):
-        await client.raw("GET", "http://169.254.169.254/latest/meta-data/")
-    with pytest.raises(BlockedDestinationError):
-        await client.raw("GET", "http://private.example.org/")
-    await client.aclose()
-
-
 async def test_unix_sockets_are_refused() -> None:
     backend = PinnedNetworkBackend()
     with pytest.raises(BlockedDestinationError):

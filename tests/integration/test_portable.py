@@ -1,4 +1,4 @@
-"""Portable export → wipe → import round trip (real PostgreSQL, fake LLM / embeddings)."""
+"""Portable export → wipe → import round trip (real PostgreSQL, fake LLM)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from sqlalchemy import func, select, text
 
-from knowledge_hub.db.models import Document, DocumentChunk, IngestionJob
+from knowledge_hub.db.models import Document, IngestionJob
 from knowledge_hub.portable import (
     FORMAT,
     ImportFormatError,
@@ -44,16 +44,11 @@ async def _export(app: Any) -> list[str]:
 async def _snapshot(app: Any) -> dict[str, Any]:
     async with app.db.session() as session:
         docs = (await session.execute(select(Document).order_by(Document.canonical_url))).scalars().all()
-        chunks = (
-            await session.execute(
-                select(Document.canonical_url, func.count(DocumentChunk.id))
-                .join(DocumentChunk, DocumentChunk.document_id == Document.id)
-                .group_by(Document.canonical_url)
-            )
-        ).all()
     return {
-        "docs": [(d.canonical_url, d.status, d.title, d.summary, d.user_note, d.content_hash) for d in docs],
-        "chunks": dict(chunks),
+        "docs": [
+            (d.canonical_url, d.status, d.title, d.summary, d.keywords, d.link_url, d.user_note, d.content_hash)
+            for d in docs
+        ],
     }
 
 
@@ -62,7 +57,7 @@ async def _wipe(app: Any) -> None:
         await session.execute(text("TRUNCATE documents, tags RESTART IDENTITY CASCADE"))
 
 
-async def test_export_contains_documents_without_embeddings(app: Any, web: WebServer) -> None:
+async def test_export_contains_the_documents(app: Any, web: WebServer) -> None:
     serve_corpus(web)
     await _populate(app)
     lines = await _export(app)
@@ -74,7 +69,7 @@ async def test_export_contains_documents_without_embeddings(app: Any, web: WebSe
     assert agents["status"] == "ready" and "Autonomous AI agents" in agents["content"]
     assert agents["summary"] and agents["user_note"] == "must read #agents"
     assert {"name": "agents", "origin": "user"} in agents["tags"]
-    assert all("embedding" not in line for line in lines)
+    assert agents["keywords"]
     failed = next(r for r in records if r["original_url"].endswith("/missing"))
     assert failed["status"] == "failed" and failed["content"] is None
 
@@ -87,7 +82,7 @@ async def test_round_trip_restores_the_knowledge_base(app: Any, web: WebServer) 
     requests_before = len(web.requests)
 
     await _wipe(app)
-    report = await import_documents(app.db, app.embedder, app.embedding_model_id, app.settings, read_export(lines))
+    report = await import_documents(app.db, app.settings, read_export(lines))
     assert (report.restored, report.queued, report.skipped_existing, report.errors) == (2, 1, 0, [])
     # restoring ready documents needs no network and no LLM
     assert len(web.requests) == requests_before
@@ -96,7 +91,6 @@ async def test_round_trip_restores_the_knowledge_base(app: Any, web: WebServer) 
     ready_before = [d for d in before["docs"] if d[1] == "ready"]
     ready_after = [d for d in after["docs"] if d[1] == "ready"]
     assert ready_after == ready_before
-    assert after["chunks"] == before["chunks"]
     async with app.db.session() as session:
         queued = (await session.execute(select(IngestionJob.status))).scalars().all()
     assert queued == ["queued"]  # the failed document is queued again
@@ -105,7 +99,7 @@ async def test_round_trip_restores_the_knowledge_base(app: Any, web: WebServer) 
     assert hits and hits[0].url.endswith("/agents")
 
     # idempotent: importing again changes nothing
-    again = await import_documents(app.db, app.embedder, app.embedding_model_id, app.settings, read_export(lines))
+    again = await import_documents(app.db, app.settings, read_export(lines))
     assert (again.restored, again.queued, again.skipped_existing) == (0, 0, 3)
 
 
@@ -114,9 +108,7 @@ async def test_dry_run_writes_nothing(app: Any, web: WebServer) -> None:
     await _populate(app)
     lines = await _export(app)
     await _wipe(app)
-    report = await import_documents(
-        app.db, app.embedder, app.embedding_model_id, app.settings, read_export(lines), dry_run=True
-    )
+    report = await import_documents(app.db, app.settings, read_export(lines), dry_run=True)
     assert (report.restored, report.queued) == (2, 1)
     async with app.db.session() as session:
         assert (await session.execute(select(func.count()).select_from(Document))).scalar_one() == 0
