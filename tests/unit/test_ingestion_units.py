@@ -251,3 +251,26 @@ def test_parse_syndication_rejects_tombstones() -> None:
 def test_fxtwitter_links_drop_surrounding_markdown() -> None:
     tweet = {"text": "Repo: `https://github.com/a/b` and *https://example.org/x*. (https://example.com/y)"}
     assert x._fx_links(tweet) == ["https://github.com/a/b", "https://example.org/x", "https://example.com/y"]
+
+
+@pytest.mark.parametrize(
+    ("text", "urls"),
+    [
+        ("github.com/awslabs/agent", ["https://github.com/awslabs/agent"]),
+        ("x.com/u/status/123 nice #ai", ["https://x.com/u/status/123"]),
+        ("www.anthropic.com", ["https://www.anthropic.com"]),
+        ("anthropic.com interesting", ["https://anthropic.com"]),
+        ("youtu.be/abc?si=x", ["https://youtu.be/abc?si=x"]),
+        ("see (lnkd.in/eqTh-KSs).", ["https://lnkd.in/eqTh-KSs"]),
+        ("https://a.org/x and b.org/y.", ["https://a.org/x", "https://b.org/y"]),
+        ("HTTPS://A.ORG/x", ["HTTPS://A.ORG/x"]),
+        # not links: domains mid-sentence without a path, files, e-mails, abbreviations
+        ("I read about github.com yesterday", []),
+        ("what are node.js and config.py", []),
+        ("write to me@gmail.com", []),
+        ("e.g. this", []),
+        ("version 1.2.3", []),
+    ],
+)
+def test_find_urls_with_and_without_scheme(text: str, urls: list[str]) -> None:
+    assert find_urls(text) == urls

@@ -203,3 +203,16 @@ def test_detect_language_uses_hint_when_ambiguous() -> None:
 def test_messages_have_both_languages_and_escape_values() -> None:
     assert all({"en", "es"} <= set(v) for v in MESSAGES.values())
     assert "&lt;b&gt;" in t("exists", "en", id=1, title="<b>x</b>")
+
+
+def test_route_url_without_scheme_keeps_the_note() -> None:
+    route = route_message("github.com/awslabs/agent must read #aws")
+    assert route.kind == "ingest" and route.urls == ["https://github.com/awslabs/agent"]
+    assert route.note == "must read #aws"
+
+
+def test_route_domain_in_a_question_is_a_query() -> None:
+    assert route_message("¿qué guardé de github.com/awslabs?").kind == "query"
+    assert route_message("what did I save from anthropic.com?").kind == "query"
+    # a full URL is always a link to save, even in a question
+    assert route_message("¿has visto https://github.com/awslabs?").kind == "ingest"

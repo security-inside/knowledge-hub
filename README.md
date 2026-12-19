@@ -12,7 +12,7 @@ Ask it a question and it finds what you saved, with the links.
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17%20full--text-4169E1?logo=postgresql&logoColor=white)
 ![Telegram](https://img.shields.io/badge/Telegram-bot-26A5E4?logo=telegram&logoColor=white)
 ![LLM](https://img.shields.io/badge/LLM-Claude%20%7C%20DeepSeek%20via%20LiteLLM-D97757)
-![Tests](https://img.shields.io/badge/tests-303%20passing-2EA44F)
+![Tests](https://img.shields.io/badge/tests-318%20passing-2EA44F)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 </div>
@@ -187,6 +187,7 @@ When `docker compose ps` shows **`healthy`**, open your bot and send `/start`, t
 |---|---|
 | `https://…` | Saved. The status message changes to ✅ Saved, or tells you why it could not be read. |
 | `https://… my note #tag1 #tag2` | Saved with your note; hashtags become tags. |
+| `github.com/user/repo`, `www.site.com`, `site.com` | Links without `https://` work too. A domain mentioned inside a question (`¿qué guardé de github.com?`) stays a question. |
 | Up to 5 links in one message | Each one is queued separately. |
 | Any question, in Spanish or English | An answer from your saved documents with `[n]` citations, or an honest "nothing relevant". |
 | `/search <words>` | Matching documents, no AI involved. |
