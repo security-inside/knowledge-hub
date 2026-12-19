@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-14
 
-**Version 1.0.0. Overall: deployed and working on the owner's Docker host (192.168.1.159) with a Claude subscription (`claude-code/` provider) and the real Telegram bot.** S3 backups are not configured yet (`S3_BUCKET` empty).
+**Version 1.0.1. Overall: deployed and working on the owner's Docker host (192.168.1.159) with a Claude subscription (`claude-code/` provider) and the real Telegram bot.** S3 backups are not configured yet (`S3_BUCKET` empty).
 
 ## 2026-12-14: simplified to a link index (ADR-019)
 

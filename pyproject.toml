@@ -1,6 +1,6 @@
 [project]
 name = "knowledge-hub"
-version = "1.0.0"
+version = "1.0.1"
 description = "Self-hosted personal knowledge hub operated from Telegram"
 license = "MIT"
 license-files = ["LICENSE"]
